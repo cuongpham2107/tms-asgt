@@ -170,7 +170,103 @@ test('editing a pending trip before driver starts shift does not attach a closed
         ->callMountedTableAction()
         ->assertHasNoTableActionErrors();
 
-    expect($pendingTrip->fresh()->shift_id)->toBeNull();
+    expect($pendingTrip->fresh()->shift_id)->toBeNull()
+        ->and($pendingTrip->fresh()->start_km)->toBeNull();
+});
+
+test('reassigning driver on a pending trip to a driver with only a closed shift keeps shift_id null', function () {
+    $driverRole = Role::firstOrCreate(['name' => 'driver', 'guard_name' => 'web']);
+    $oldDriver = User::factory()->create();
+    $oldDriver->assignRole($driverRole);
+    $newDriver = User::factory()->create();
+    $newDriver->assignRole($driverRole);
+
+    DriverShift::create([
+        'driver_id' => $newDriver->id,
+        'shift_type' => ShiftType::Full,
+        'start_time' => now()->subDays(2),
+        'end_time' => now()->subDay(),
+    ]);
+
+    $vehicle = Vehicle::create([
+        'plate_number' => '20H-09167',
+        'vehicle_type' => VehicleType::Normal,
+        'owner' => 'ASGT',
+        'is_active' => true,
+        'status' => VehicleStatus::Running,
+        'type' => VehicleOwnerType::Company,
+        'current_mileage' => 5108,
+    ]);
+
+    $pendingTrip = Trip::create([
+        'trip_code' => 'TRIP-PENDING-REASSIGN',
+        'vehicle_id' => $vehicle->id,
+        'driver_id' => $oldDriver->id,
+        'shift_id' => null,
+        'status' => TripStatus::Pending,
+    ]);
+
+    Livewire::test(ListTrips::class, ['orderType' => 'all', 'activePlaceFilter' => 'all', 'activeStatusFilter' => 'all'])
+        ->loadTable()
+        ->mountTableAction('edit', $pendingTrip)
+        ->set('mountedActions.0.data.driver_id', $newDriver->id)
+        ->callMountedTableAction()
+        ->assertHasNoTableActionErrors();
+
+    $fresh = $pendingTrip->fresh();
+    expect($fresh->driver_id)->toBe($newDriver->id)
+        ->and($fresh->shift_id)->toBeNull()
+        ->and($fresh->start_km)->toBeNull();
+});
+
+test('starting a new shift detaches pending trips stuck on a closed shift without affecting completed trips', function () {
+    $driverRole = Role::firstOrCreate(['name' => 'driver', 'guard_name' => 'web']);
+    $driver = User::factory()->create();
+    $driver->assignRole($driverRole);
+
+    $closedShift = DriverShift::create([
+        'driver_id' => $driver->id,
+        'shift_type' => ShiftType::Full,
+        'start_time' => now()->subDays(2),
+        'end_time' => now()->subDay(),
+    ]);
+
+    $vehicle = Vehicle::create([
+        'plate_number' => '20H-09168',
+        'vehicle_type' => VehicleType::Normal,
+        'owner' => 'ASGT',
+        'is_active' => true,
+        'status' => VehicleStatus::Running,
+        'type' => VehicleOwnerType::Company,
+        'current_mileage' => 5200,
+    ]);
+
+    $stuckPending = Trip::create([
+        'trip_code' => 'TRIP-PENDING-STUCK',
+        'vehicle_id' => $vehicle->id,
+        'driver_id' => $driver->id,
+        'shift_id' => $closedShift->id,
+        'status' => TripStatus::Pending,
+    ]);
+
+    $completedTrip = Trip::create([
+        'trip_code' => 'TRIP-CLOSED-DONE',
+        'vehicle_id' => $vehicle->id,
+        'driver_id' => $driver->id,
+        'shift_id' => $closedShift->id,
+        'status' => TripStatus::Completed,
+        'started_at' => now()->subDays(2)->addHour(),
+        'completed_at' => now()->subDays(2)->addHours(3),
+    ]);
+
+    $this->actingAs($driver, 'sanctum')
+        ->postJson('/api/driver/shifts/start', [
+            'shift_type' => ShiftType::Full->value,
+        ])
+        ->assertOk();
+
+    expect($stuckPending->fresh()->shift_id)->toBeNull()
+        ->and($completedTrip->fresh()->shift_id)->toBe($closedShift->id);
 });
 
 test('adding a driver_swap checkpoint after arrived_delivery transitions trip and order to driver_swap', function () {

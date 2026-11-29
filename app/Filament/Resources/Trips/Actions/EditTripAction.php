@@ -104,6 +104,12 @@ class EditTripAction
                 // form tự gán status/end_km khi gõ km mốc nên có thể đóng nhầm chuyến còn điểm chưa giao.
                 unset($data['started_at'], $data['completed_at'], $data['status'], $data['end_km']);
 
+                // Chuyến chờ chạy chưa có mốc: không ghi start_km gợi ý từ current_mileage của xe xuống DB
+                // để tránh kích hoạt tính lại km/ca và gửi nhầm thông báo cập nhật km.
+                if ($trip->isPending() && $trip->start_km === null && $trip->checkpoints()->doesntExist()) {
+                    unset($data['start_km']);
+                }
+
                 $startedCheckpoint = $trip->checkpoints()
                     ->where('checkpoint_type', CheckpointType::Started->value)
                     ->whereNotNull('occurred_at')

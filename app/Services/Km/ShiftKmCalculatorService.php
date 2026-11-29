@@ -28,13 +28,19 @@ class ShiftKmCalculatorService
             }
         }
 
-        // If trip->shift_id is null, resolve it for trip->driver_id
+        // If trip->shift_id is null, resolve it for trip->driver_id.
+        // Chuyến chờ chạy (pending) chỉ gắn ca đang mở; không fallback sang ca đã đóng để tránh kẹt trên app tài xế.
         if ($trip->shift_id === null && $trip->driver_id) {
             $tripShiftId = DriverShift::where('driver_id', $trip->driver_id)
                 ->whereNull('end_time')
                 ->latest('start_time')
-                ->value('id')
-                ?? DriverShift::where('driver_id', $trip->driver_id)->latest('start_time')->value('id');
+                ->value('id');
+
+            if ($tripShiftId === null && ! $trip->isPending()) {
+                $tripShiftId = DriverShift::where('driver_id', $trip->driver_id)
+                    ->latest('start_time')
+                    ->value('id');
+            }
 
             if ($tripShiftId) {
                 $trip->update(['shift_id' => $tripShiftId]);

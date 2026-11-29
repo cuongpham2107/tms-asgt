@@ -71,6 +71,14 @@ class DriverShiftController extends Controller
                 ->whereNull('to_shift_id')
                 ->update(['to_shift_id' => $shift->id]);
 
+            // Phòng vệ: gỡ shift_id nếu chuyến chờ chạy của tài xế đang dính ca đã kết thúc.
+            Trip::query()
+                ->where('driver_id', $user->id)
+                ->where('status', TripStatus::Pending->value)
+                ->whereNotNull('shift_id')
+                ->whereHas('shift', fn ($q) => $q->whereNotNull('end_time'))
+                ->update(['shift_id' => null]);
+
             DB::commit();
 
             return response()->json(['shift' => DriverShiftResource::make($shift->load(['driver', 'vehicle', 'trips.vehicle', 'trips.orders']))]);
