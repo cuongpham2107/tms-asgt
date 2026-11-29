@@ -2,13 +2,15 @@
 
 namespace App\Filament\Widgets\Concerns;
 
+use App\Enums\OrderStatus;
 use App\Filament\Pages\DriverMonthlyKmReport;
 use App\Models\Order;
 use App\Services\Shift\ShiftScheduleService;
 use Illuminate\Database\Eloquent\Builder;
 
 /**
- * Bộ lọc kỳ (tháng / tuần / hôm nay / toàn bộ) theo ngày dự kiến đóng hàng, dùng cho các thẻ đơn hàng trên dashboard.
+ * Bộ lọc kỳ (tháng / tuần / hôm nay / toàn bộ) theo ngày dự kiến đóng hàng (ca 8h–8h+),
+ * loại trừ đơn Nháp và Đã huỷ để đồng bộ với số liệu chuyến vận hành.
  */
 trait FiltersOrdersByPeriod
 {
@@ -33,11 +35,17 @@ trait FiltersOrdersByPeriod
     protected function ordersInPeriod(): Builder
     {
         $filter = $this->filter ?: 'month';
-        $query = Order::query();
+        $query = Order::query()
+            ->whereNotIn('orders.status', [
+                OrderStatus::Draft->value,
+                OrderStatus::Cancelled->value,
+            ]);
 
         if ($filter !== 'all') {
             $shiftDate = ShiftScheduleService::getShiftWindow()[0]->toDateString();
-            $query->whereBetween('orders.planned_loading_at', DriverMonthlyKmReport::rangeFor($filter, $shiftDate));
+            [$from, $to] = DriverMonthlyKmReport::rangeFor($filter, $shiftDate);
+            $query->where('orders.planned_loading_at', '>=', $from)
+                ->where('orders.planned_loading_at', '<', $to);
         }
 
         return $query;

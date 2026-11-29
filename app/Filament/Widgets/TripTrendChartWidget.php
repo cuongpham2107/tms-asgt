@@ -5,7 +5,6 @@ namespace App\Filament\Widgets;
 use App\Enums\TripStatus;
 use App\Filament\Widgets\Concerns\BuildsShiftTrendBuckets;
 use App\Filament\Widgets\Concerns\StylesDashboardChart;
-use App\Models\Order;
 use App\Models\Trip;
 use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
 use Filament\Widgets\ChartWidget;
@@ -50,7 +49,10 @@ class TripTrendChartWidget extends ChartWidget
                 .'<span class="text-xs tabular-nums '.$deltaClass.'">'.$deltaText.'</span></span>';
         });
 
-        return new HtmlString($parts->implode(''));
+        return new HtmlString(
+            '<div>'.$parts->implode('').'</div>'
+            .'<div class="mt-0.5 text-[11px] text-gray-400 dark:text-gray-500">Chỉ tính chuyến có hàng theo ca 8h–8h+ (không gồm đơn Nháp, chuyến Huỷ &amp; xe chạy không)</div>'
+        );
     }
 
     protected function getData(): array
@@ -58,6 +60,7 @@ class TripTrendChartWidget extends ChartWidget
         ['windowStart' => $windowStart, 'windowEnd' => $windowEnd, 'buckets' => $buckets] = $this->resolveShiftTrendBuckets($this->filter);
 
         $trips = Trip::query()
+            ->where('is_empty_run', false)
             ->where('status', '!=', TripStatus::Cancelled->value)
             ->where(function ($q) use ($windowStart, $windowEnd): void {
                 $q->where(fn ($sq) => $sq->where('completed_at', '>=', $windowStart)->where('completed_at', '<', $windowEnd))
@@ -66,16 +69,9 @@ class TripTrendChartWidget extends ChartWidget
             })
             ->get(['status', 'started_at', 'completed_at', 'created_at']);
 
-        $completedOrders = Order::query()
-            ->where('status', 'completed')
-            ->where('planned_loading_at', '>=', $windowStart)
-            ->where('planned_loading_at', '<', $windowEnd)
-            ->get(['planned_loading_at']);
-
         $labels = [];
         $completedTripCounts = [];
         $totalTripCounts = [];
-        $orderCompletedCounts = [];
 
         foreach ($buckets as $bucket) {
             $dayStart = $bucket['start'];
@@ -96,19 +92,12 @@ class TripTrendChartWidget extends ChartWidget
                     && $effectiveAt->gte($dayStart)
                     && $effectiveAt->lt($dayEnd);
             })->count();
-
-            $orderCompletedCounts[] = $completedOrders->filter(
-                fn (Order $order): bool => $order->planned_loading_at !== null
-                    && $order->planned_loading_at->gte($dayStart)
-                    && $order->planned_loading_at->lt($dayEnd)
-            )->count();
         }
 
         return [
             'datasets' => [
-                $this->buildTrendLineDataset('Chuyến hoàn thành', $completedTripCounts, '#10b981', 'rgba(16, 185, 129, 0.10)', true),
-                $this->buildTrendLineDataset('Tổng chuyến', $totalTripCounts, '#0ea5e9', 'rgba(14, 165, 233, 0.06)', true),
-                $this->buildTrendLineDataset('Đơn hoàn thành', $orderCompletedCounts, '#8b5cf6', 'rgba(139, 92, 246, 0.04)', false),
+                $this->buildTrendLineDataset('Tổng chuyến', $totalTripCounts, '#0ea5e9', 'rgba(14, 165, 233, 0.10)', true),
+                $this->buildTrendLineDataset('Chuyến hoàn thành', $completedTripCounts, '#10b981', 'rgba(16, 185, 129, 0.08)', true),
             ],
             'labels' => $labels,
         ];

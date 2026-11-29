@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\CheckpointType;
 use App\Enums\OrderStatus;
 use App\Enums\OrderType;
 use App\Enums\TripStatus;
@@ -26,6 +27,7 @@ use App\Models\DriverShift;
 use App\Models\Order;
 use App\Models\OrderCharge;
 use App\Models\Trip;
+use App\Models\TripCheckpoint;
 use App\Models\User;
 use App\Models\Vehicle;
 use Carbon\Carbon;
@@ -146,25 +148,34 @@ test('trip km trend chart aggregates total, loaded, and empty km per 8h-8h+ shif
         ->assertHasNoErrors();
 });
 
-test('trip operating time chart aggregates hours by vehicle ownership and computes efficiency', function () {
+test('trip operating time chart measures from arrived_pickup to final completed delivery point', function () {
     $this->travelTo(Carbon::parse('2026-11-28 15:00:00'));
 
     $companyVehicle = Vehicle::factory()->create(['type' => VehicleOwnerType::Company]);
     $rentVehicle = Vehicle::factory()->create(['type' => VehicleOwnerType::Rent]);
 
-    Trip::factory()->create([
+    $companyTrip = Trip::factory()->create([
         'vehicle_id' => $companyVehicle->id,
         'status' => TripStatus::Completed,
-        'started_at' => Carbon::parse('2026-11-28 09:00:00'),
-        'completed_at' => Carbon::parse('2026-11-28 12:30:00'), // 3.5h
+        'is_empty_run' => false,
+        'started_at' => Carbon::parse('2026-11-28 08:30:00'),
+        'completed_at' => Carbon::parse('2026-11-28 14:00:00'),
     ]);
+    // Đến đóng hàng 09:00 -> giao xong điểm 1 lúc 11:00 -> giao xong điểm cuối lúc 12:30 = 3.5h
+    TripCheckpoint::create(['trip_id' => $companyTrip->id, 'checkpoint_type' => CheckpointType::ArrivedPickup, 'occurred_at' => Carbon::parse('2026-11-28 09:00:00')]);
+    TripCheckpoint::create(['trip_id' => $companyTrip->id, 'checkpoint_type' => CheckpointType::Completed, 'occurred_at' => Carbon::parse('2026-11-28 11:00:00')]);
+    TripCheckpoint::create(['trip_id' => $companyTrip->id, 'checkpoint_type' => CheckpointType::Completed, 'occurred_at' => Carbon::parse('2026-11-28 12:30:00')]);
 
-    Trip::factory()->create([
+    $rentTrip = Trip::factory()->create([
         'vehicle_id' => $rentVehicle->id,
         'status' => TripStatus::Completed,
-        'started_at' => Carbon::parse('2026-11-28 10:00:00'),
-        'completed_at' => Carbon::parse('2026-11-28 11:30:00'), // 1.5h
+        'is_empty_run' => false,
+        'started_at' => Carbon::parse('2026-11-28 09:30:00'),
+        'completed_at' => Carbon::parse('2026-11-28 13:00:00'),
     ]);
+    // Đến đóng hàng 10:00 -> giao xong điểm cuối 11:30 = 1.5h
+    TripCheckpoint::create(['trip_id' => $rentTrip->id, 'checkpoint_type' => CheckpointType::ArrivedPickup, 'occurred_at' => Carbon::parse('2026-11-28 10:00:00')]);
+    TripCheckpoint::create(['trip_id' => $rentTrip->id, 'checkpoint_type' => CheckpointType::Completed, 'occurred_at' => Carbon::parse('2026-11-28 11:30:00')]);
 
     $widget = new TripOperatingTimeChartWidget;
     $widget->filter = '7days';
@@ -185,16 +196,19 @@ test('trip operating time chart aggregates hours by vehicle ownership and comput
         ->assertHasNoErrors();
 });
 
-test('rented vehicle trend chart splits normal and special rented vehicles per 8h-8h+ bucket', function () {
+test('rented vehicle trend chart splits normal, ANHK, and special rented vehicles per 8h-8h+ bucket', function () {
     $this->travelTo(Carbon::parse('2026-11-28 15:00:00'));
 
     $normalRent = Vehicle::factory()->create(['type' => VehicleOwnerType::Rent, 'vehicle_type' => VehicleType::Normal]);
+    $anhkRent = Vehicle::factory()->create(['type' => VehicleOwnerType::Rent, 'vehicle_type' => VehicleType::AviationSecurity]);
     $coldRent = Vehicle::factory()->create(['type' => VehicleOwnerType::Rent, 'vehicle_type' => VehicleType::Cold]);
     $companyVehicle = Vehicle::factory()->create(['type' => VehicleOwnerType::Company, 'vehicle_type' => VehicleType::Normal]);
 
     // 2 chuyến cùng 1 xe thuê thường -> tính 1 đầu xe thường, 2 lượt chuyến
     Trip::factory()->create(['vehicle_id' => $normalRent->id, 'status' => TripStatus::Completed, 'started_at' => Carbon::parse('2026-11-28 09:00:00'), 'completed_at' => Carbon::parse('2026-11-28 10:00:00')]);
     Trip::factory()->create(['vehicle_id' => $normalRent->id, 'status' => TripStatus::Completed, 'started_at' => Carbon::parse('2026-11-28 11:00:00'), 'completed_at' => Carbon::parse('2026-11-28 12:00:00')]);
+    // 1 chuyến xe thuê chứng chỉ ANHK
+    Trip::factory()->create(['vehicle_id' => $anhkRent->id, 'status' => TripStatus::Completed, 'started_at' => Carbon::parse('2026-11-28 12:00:00'), 'completed_at' => Carbon::parse('2026-11-28 13:00:00')]);
     // 1 chuyến xe thuê đặc biệt (xe lạnh)
     Trip::factory()->create(['vehicle_id' => $coldRent->id, 'status' => TripStatus::Delivering, 'started_at' => Carbon::parse('2026-11-28 13:00:00')]);
     // Xe công ty không tính vào biểu đồ xe thuê
@@ -204,14 +218,15 @@ test('rented vehicle trend chart splits normal and special rented vehicles per 8
     $widget->filter = '7days';
     $data = (fn (): array => $this->getData())->call($widget);
 
-    expect(end($data['datasets'][0]['data']))->toBe(2)
+    expect(end($data['datasets'][0]['data']))->toBe(3)
         ->and(end($data['datasets'][1]['data']))->toBe(1)
-        ->and(end($data['datasets'][2]['data']))->toBe(1);
+        ->and(end($data['datasets'][2]['data']))->toBe(1)
+        ->and(end($data['datasets'][3]['data']))->toBe(1);
 
     Livewire::test(RentedVehicleTrendChartWidget::class)
         ->assertStatus(200)
-        ->assertSee('2 xe')
-        ->assertSee('3 lượt chuyến')
+        ->assertSee('3 xe')
+        ->assertSee('4 lượt chuyến')
         ->set('filter', 'weekly')
         ->assertStatus(200)
         ->set('filter', 'monthly')

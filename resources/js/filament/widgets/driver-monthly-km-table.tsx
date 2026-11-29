@@ -38,6 +38,8 @@ interface StatementRow {
     driverId: number | null
     driver: string
     operatingTime: string
+    sentAt: string | null
+    serviceTime: string
     date: string | null
     code: string
     type: string
@@ -91,7 +93,7 @@ type Tab = 'summary' | 'statement' | 'evaluation'
 const NAVY: CSSProperties = { backgroundColor: 'rgb(30 58 95)' }
 const PER_PAGE_OPTIONS = [25, 50, 100]
 const WEEKDAYS = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7']
-const STATEMENT_HEADERS = ['STT', 'Ngày', 'Mã đơn / chuyến', 'Loại', 'BSX', 'Lái xe', 'Tổng TG khai thác', 'Bắt đầu chuyến', 'Kết thúc chuyến', 'Hành trình', 'A: Đến đóng', 'B: Xe chạy', 'C: Đến trả', 'D: Hạ xong', 'TG đóng', 'TG chạy', 'TG hạ', 'Tổng TG', 'Khách hàng', 'Kho', 'Xe', 'Km CH', 'Km KH', 'PCS', 'GW', 'Loại hàng', 'Ghi chú']
+const STATEMENT_HEADERS = ['STT', 'Ngày', 'Mã đơn / chuyến', 'Loại', 'BSX', 'Lái xe', 'Tổng TG khai thác', 'Giờ gửi lệnh', 'Tổng TG phục vụ', 'Bắt đầu chuyến', 'Kết thúc chuyến', 'Hành trình', 'A: Đến đóng', 'B: Xe chạy', 'C: Đến trả', 'D: Hạ xong', 'TG đóng', 'TG chạy', 'TG hạ', 'Tổng TG', 'Khách hàng', 'Kho', 'Xe', 'Km CH', 'Km KH', 'PCS', 'GW', 'Loại hàng', 'Ghi chú']
 
 const km = (value: number): string => value.toFixed(1)
 const optional = (value: number, decimals = 1): string => (value > 0 ? value.toFixed(decimals) : '')
@@ -570,72 +572,82 @@ const Statement = ({ rows, loading, error, periodLabel, perPage, onPerPage, onOp
 
     return (
         <>
-            <div className={card}>
-                <table className="dispatch-table w-full border-collapse font-sans text-xs">
-                    <thead className="sticky top-0 z-20 shadow-sm">
-                        <tr style={NAVY}>
-                            <th colSpan={STATEMENT_HEADERS.length} className="border-b border-white/10 px-4 py-2.5 text-center text-sm font-bold uppercase tracking-wider text-white sm:text-base">
-                                Bảng kê chuyến · {periodLabel}
-                            </th>
-                        </tr>
-                        <tr className="text-[11px] font-bold uppercase tracking-wide text-white" style={NAVY}>
-                            {STATEMENT_HEADERS.map((header) => (
-                                <th key={header} className={th}>
-                                    {header}
-                                </th>
-                            ))}
-                        </tr>
-                    </thead>
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+                <span className="font-semibold text-gray-700 dark:text-gray-200">Tổng TG khai thác (phút)</span> = Giao xong điểm cuối (D) − Bắt đầu chuyến ·{' '}
+                <span className="font-semibold text-gray-700 dark:text-gray-200">Tổng TG phục vụ (phút)</span> = Giao xong điểm cuối (D) − Giờ gửi lệnh.
+            </p>
+            <div className="overflow-hidden rounded-xl bg-white shadow-xs ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10">
+                <div className="border-b border-white/10 px-4 py-2.5 text-center text-sm font-bold uppercase tracking-wider text-white sm:text-base" style={NAVY}>
+                    Bảng kê chuyến · {periodLabel}
+                </div>
+                <div className="dispatch-table-container overflow-auto">
+                    <table className="dispatch-table w-full border-separate border-spacing-0 font-sans text-xs">
+                        <thead className="sticky top-0 z-20">
+                            <tr className="text-[11px] font-bold uppercase tracking-wide text-white" style={NAVY}>
+                                {STATEMENT_HEADERS.map((header) => (
+                                    <th key={header} className={th}>
+                                        {header}
+                                    </th>
+                                ))}
+                            </tr>
+                        </thead>
 
-                    {loading ? (
-                        <SkeletonRows columns={STATEMENT_HEADERS.length} />
-                    ) : (
-                    <tbody className="divide-y divide-gray-100 dark:divide-white/5">
-                        {visible.length === 0 && (
-                            <tr>
-                                <td colSpan={STATEMENT_HEADERS.length} className={`px-3 py-8 text-center ${error ? 'text-rose-600' : 'text-gray-500'}`}>
-                                    {error ?? (loading ? 'Đang tải bảng kê…' : 'Không có chuyến hoàn thành nào trong kỳ.')}
-                                </td>
-                            </tr>
+                        {loading ? (
+                            <SkeletonRows columns={STATEMENT_HEADERS.length} />
+                        ) : (
+                        <tbody className="divide-y divide-gray-100 dark:divide-white/5">
+                            {visible.length === 0 && (
+                                <tr>
+                                    <td colSpan={STATEMENT_HEADERS.length} className={`px-3 py-8 text-center ${error ? 'text-rose-600' : 'text-gray-500'}`}>
+                                        {error ?? (loading ? 'Đang tải bảng kê…' : 'Không có chuyến hoàn thành nào trong kỳ.')}
+                                    </td>
+                                </tr>
+                            )}
+                            {visible.map((row, index) => (
+                                <tr key={row.key} onClick={() => onOpenTrip(row.tripId)} title="Bấm để xem hành trình chuyến" className={`dispatch-row cursor-pointer ${zebra(index)}`}>
+                                    <td className={`${td} text-center text-gray-500`}>{offset + index + 1}</td>
+                                    <td className={td}>{row.date ?? '—'}</td>
+                                    <td className={`${td} font-semibold text-gray-900 dark:text-gray-100`}>{row.code}</td>
+                                    <td className={td}>{row.type}</td>
+                                    <td className={`${td} text-center font-semibold`}>{row.plate ?? '—'}</td>
+                                    <td className={td}>{row.driver || '—'}</td>
+                                    <td className={`${td} text-center font-mono text-[11px] font-semibold text-primary-700 dark:text-primary-400`} title="Tổng thời gian khai thác (phút) = Giao xong điểm cuối (D) − Bắt đầu chuyến">
+                                        {row.operatingTime ?? '—'}
+                                    </td>
+                                    <td className={`${td} text-center font-mono text-[11px] font-semibold text-sky-700 dark:text-sky-400`} title="Giờ gửi lệnh cho lái xe">
+                                        {row.sentAt ?? '—'}
+                                    </td>
+                                    <td className={`${td} text-center font-mono text-[11px] font-semibold text-violet-700 dark:text-violet-400`} title="Tổng thời gian xe phục vụ chuyến (phút) = Giao xong điểm cuối (D) − Giờ gửi lệnh">
+                                        {row.serviceTime ?? '—'}
+                                    </td>
+                                    <td className={`${td} text-center font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-400`}>{row.started ?? '—'}</td>
+                                    <td className={`${td} text-center font-mono text-[11px] font-semibold text-rose-700 dark:text-rose-400`}>{row.ended ?? '—'}</td>
+                                    <td className={td}>{row.journey}</td>
+                                    {row.times.map((time, i) => (
+                                        <td key={`t${i}`} className={`${td} text-center font-mono text-[11px]`}>
+                                            {time ?? '—'}
+                                        </td>
+                                    ))}
+                                    {row.durations.map((duration, i) => (
+                                        <td key={`d${i}`} className={`${td} text-center font-mono text-[11px]`}>
+                                            {duration}
+                                        </td>
+                                    ))}
+                                    <td className={td}>{row.customer}</td>
+                                    <td className={td}>{row.warehouse}</td>
+                                    <td className={td}>{row.vehicle}</td>
+                                    <td className={`${td} text-right font-mono text-[11px] text-emerald-700 dark:text-emerald-400`}>{optional(row.kmLoaded)}</td>
+                                    <td className={`${td} text-right font-mono text-[11px] text-amber-700 dark:text-amber-400`}>{optional(row.kmEmpty)}</td>
+                                    <td className={`${td} text-right font-mono text-[11px]`}>{optional(row.pcs, 0)}</td>
+                                    <td className={`${td} text-right font-mono text-[11px]`}>{optional(row.gw)}</td>
+                                    <td className={td}>{row.cargoType}</td>
+                                    <td className="min-w-[160px] px-2 py-1.5 text-gray-600 dark:text-gray-400">{row.note}</td>
+                                </tr>
+                            ))}
+                        </tbody>
                         )}
-                        {visible.map((row, index) => (
-                            <tr key={row.key} onClick={() => onOpenTrip(row.tripId)} title="Bấm để xem hành trình chuyến" className={`dispatch-row cursor-pointer ${zebra(index)}`}>
-                                <td className={`${td} text-center text-gray-500`}>{offset + index + 1}</td>
-                                <td className={td}>{row.date ?? '—'}</td>
-                                <td className={`${td} font-semibold text-gray-900 dark:text-gray-100`}>{row.code}</td>
-                                <td className={td}>{row.type}</td>
-                                <td className={`${td} text-center font-semibold`}>{row.plate ?? '—'}</td>
-                                <td className={td}>{row.driver || '—'}</td>
-                                <td className={`${td} text-center font-mono text-[11px] font-semibold text-primary-700 dark:text-primary-400`} title="Tổng thời gian khai thác = Thời gian hạ hàng - Bắt đầu chuyến">
-                                    {row.operatingTime ?? '—'}
-                                </td>
-                                <td className={`${td} text-center font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-400`}>{row.started ?? '—'}</td>
-                                <td className={`${td} text-center font-mono text-[11px] font-semibold text-rose-700 dark:text-rose-400`}>{row.ended ?? '—'}</td>
-                                <td className={td}>{row.journey}</td>
-                                {row.times.map((time, i) => (
-                                    <td key={`t${i}`} className={`${td} text-center font-mono text-[11px]`}>
-                                        {time ?? '—'}
-                                    </td>
-                                ))}
-                                {row.durations.map((duration, i) => (
-                                    <td key={`d${i}`} className={`${td} text-center font-mono text-[11px]`}>
-                                        {duration}
-                                    </td>
-                                ))}
-                                <td className={td}>{row.customer}</td>
-                                <td className={td}>{row.warehouse}</td>
-                                <td className={td}>{row.vehicle}</td>
-                                <td className={`${td} text-right font-mono text-[11px] text-emerald-700 dark:text-emerald-400`}>{optional(row.kmLoaded)}</td>
-                                <td className={`${td} text-right font-mono text-[11px] text-amber-700 dark:text-amber-400`}>{optional(row.kmEmpty)}</td>
-                                <td className={`${td} text-right font-mono text-[11px]`}>{optional(row.pcs, 0)}</td>
-                                <td className={`${td} text-right font-mono text-[11px]`}>{optional(row.gw)}</td>
-                                <td className={td}>{row.cargoType}</td>
-                                <td className="min-w-[160px] px-2 py-1.5 text-gray-600 dark:text-gray-400">{row.note}</td>
-                            </tr>
-                        ))}
-                    </tbody>
-                    )}
-                </table>
+                    </table>
+                </div>
             </div>
 
             {!loading && rows.length > 0 && <Pagination page={current} lastPage={lastPage} total={rows.length} perPage={perPage} onPage={setPage} onPerPage={onPerPage} />}

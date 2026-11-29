@@ -6,7 +6,7 @@
 <x-filament-widgets::widget>
     <x-filament::section
         heading="Cơ cấu loại hàng hoá"
-        :description="'Tổng ' . $fmt($total) . ' đơn theo ngày dự kiến đóng hàng'"
+        :description="'Tổng ' . $fmt($total) . ' đơn đã gán xe theo ca 8h–8h+ (không tính Nháp & Đã huỷ)'"
     >
         <x-slot name="afterHeader">
             @include('filament.widgets.partials.period-select')

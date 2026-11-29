@@ -243,6 +243,7 @@ class DriverMonthlyKmReportService
                 return [
                     ...$row,
                     'driver_id' => $trip->driver_id,
+                    'sent_at' => $order?->sent_at,
                     'trip_started_at' => $tripStartedAt,
                     'trip_ended_at' => $tripEndedAt,
                     ...$gpsMetrics,

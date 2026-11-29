@@ -54,7 +54,10 @@ class TripKmTrendChartWidget extends ChartWidget
                 .'<span class="text-xs tabular-nums '.$deltaClass.'">'.$deltaText.'</span></span>';
         });
 
-        return new HtmlString($parts->implode(''));
+        return new HtmlString(
+            '<div>'.$parts->implode('').'</div>'
+            .'<div class="mt-0.5 text-[11px] text-gray-400 dark:text-gray-500">Tính theo thời điểm hoàn thành / kết thúc chuyến trong ca 8h–8h+</div>'
+        );
     }
 
     protected function getData(): array

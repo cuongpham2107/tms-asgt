@@ -2,14 +2,16 @@
 
 namespace App\Filament\Widgets;
 
+use App\Enums\CheckpointType;
 use App\Enums\TripStatus;
 use App\Enums\VehicleOwnerType;
 use App\Filament\Widgets\Concerns\BuildsShiftTrendBuckets;
 use App\Filament\Widgets\Concerns\StylesDashboardChart;
-use App\Models\Trip;
 use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
+use Carbon\Carbon;
 use Filament\Widgets\ChartWidget;
 use Illuminate\Contracts\Support\Htmlable;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\HtmlString;
 
 class TripOperatingTimeChartWidget extends ChartWidget
@@ -81,21 +83,43 @@ class TripOperatingTimeChartWidget extends ChartWidget
             );
         }
 
-        return new HtmlString($parts->implode(''));
+        return new HtmlString(
+            '<div>'.$parts->implode('').'</div>'
+            .'<div class="mt-0.5 text-[11px] text-gray-400 dark:text-gray-500">Tính từ lúc đến đóng hàng đến khi giao hàng xong điểm cuối trong ca 8h–8h+ (không tính chuyến Huỷ &amp; xe chạy không)</div>'
+        );
     }
 
     protected function getData(): array
     {
         ['windowStart' => $windowStart, 'windowEnd' => $windowEnd, 'buckets' => $buckets] = $this->resolveShiftTrendBuckets($this->filter);
 
-        $trips = Trip::query()
-            ->with('vehicle:id,type')
-            ->where('status', '!=', TripStatus::Cancelled->value)
-            ->whereNotNull('started_at')
-            ->whereNotNull('completed_at')
-            ->where('completed_at', '>=', $windowStart)
-            ->where('completed_at', '<', $windowEnd)
-            ->get(['vehicle_id', 'started_at', 'completed_at']);
+        $arrivedType = CheckpointType::ArrivedPickup->value;
+        $completedType = CheckpointType::Completed->value;
+
+        $rows = DB::table('trips')
+            ->leftJoin('vehicles', 'vehicles.id', '=', 'trips.vehicle_id')
+            ->join('trip_checkpoints', function ($join) use ($arrivedType, $completedType): void {
+                $join->on('trip_checkpoints.trip_id', '=', 'trips.id')
+                    ->whereIn('trip_checkpoints.checkpoint_type', [$arrivedType, $completedType]);
+            })
+            ->where('trips.status', '!=', TripStatus::Cancelled->value)
+            ->where('trips.is_empty_run', false)
+            ->groupBy('trips.id', 'trips.vehicle_id', 'vehicles.type')
+            ->selectRaw(
+                'trips.id, trips.vehicle_id, vehicles.type as vehicle_owner_type, '
+                .'MIN(CASE WHEN trip_checkpoints.checkpoint_type = ? THEN COALESCE(trip_checkpoints.adjusted_at, trip_checkpoints.occurred_at) END) as first_arrived_pickup, '
+                .'MAX(CASE WHEN trip_checkpoints.checkpoint_type = ? THEN COALESCE(trip_checkpoints.adjusted_at, trip_checkpoints.occurred_at) END) as last_completed',
+                [$arrivedType, $completedType]
+            )
+            ->havingRaw(
+                'MAX(CASE WHEN trip_checkpoints.checkpoint_type = ? THEN COALESCE(trip_checkpoints.adjusted_at, trip_checkpoints.occurred_at) END) >= ?',
+                [$completedType, $windowStart->toDateTimeString()]
+            )
+            ->havingRaw(
+                'MAX(CASE WHEN trip_checkpoints.checkpoint_type = ? THEN COALESCE(trip_checkpoints.adjusted_at, trip_checkpoints.occurred_at) END) < ?',
+                [$completedType, $windowEnd->toDateTimeString()]
+            )
+            ->get();
 
         $labels = array_column($buckets, 'label');
         $bucketCount = count($buckets);
@@ -107,20 +131,27 @@ class TripOperatingTimeChartWidget extends ChartWidget
         $latestVehicles = [];
         $latestTrips = 0;
 
-        foreach ($trips as $trip) {
-            if ($trip->started_at === null || $trip->completed_at === null || $trip->completed_at->lt($trip->started_at)) {
+        foreach ($rows as $row) {
+            if ($row->first_arrived_pickup === null || $row->last_completed === null) {
                 continue;
             }
 
-            $minutes = (float) $trip->started_at->diffInMinutes($trip->completed_at);
+            $arrivedAt = Carbon::parse($row->first_arrived_pickup);
+            $lastCompletedAt = Carbon::parse($row->last_completed);
+
+            if ($lastCompletedAt->lt($arrivedAt)) {
+                continue;
+            }
+
+            $minutes = (float) $arrivedAt->diffInMinutes($lastCompletedAt);
             if ($minutes <= 0.0) {
                 continue;
             }
 
-            $isRent = $trip->vehicle?->type === VehicleOwnerType::Rent;
+            $isRent = $row->vehicle_owner_type === VehicleOwnerType::Rent->value;
 
             foreach ($buckets as $idx => $bucket) {
-                if ($trip->completed_at->gte($bucket['start']) && $trip->completed_at->lt($bucket['end'])) {
+                if ($lastCompletedAt->gte($bucket['start']) && $lastCompletedAt->lt($bucket['end'])) {
                     $totalMinutes[$idx] += $minutes;
                     if ($isRent) {
                         $rentMinutes[$idx] += $minutes;
@@ -130,8 +161,8 @@ class TripOperatingTimeChartWidget extends ChartWidget
 
                     if ($idx === $lastIdx) {
                         $latestTrips++;
-                        if ($trip->vehicle_id !== null) {
-                            $latestVehicles[$trip->vehicle_id] = true;
+                        if ($row->vehicle_id !== null) {
+                            $latestVehicles[(int) $row->vehicle_id] = true;
                         }
                     }
 

@@ -244,8 +244,14 @@ class DriverMonthlyKmTable extends Widget
                 $delivery = filled($row['time_d'] ?? null)
                     ? Carbon::parse($row['time_d'])
                     : (filled($row['trip_ended_at'] ?? null) ? Carbon::parse($row['trip_ended_at']) : null);
+                $sentAt = (! $isEmptyRun && filled($row['sent_at'] ?? null))
+                    ? Carbon::parse($row['sent_at'])
+                    : null;
                 $operatingMinutes = (! $isEmptyRun && $start && $delivery && $delivery->gte($start))
                     ? (int) $start->diffInMinutes($delivery)
+                    : null;
+                $serviceMinutes = (! $isEmptyRun && $sentAt && $delivery && $delivery->gte($sentAt))
+                    ? (int) $sentAt->diffInMinutes($delivery)
                     : null;
 
                 return [
@@ -254,6 +260,8 @@ class DriverMonthlyKmTable extends Widget
                     'driverId' => $row['driver_id'],
                     'driver' => $row['driver_name'],
                     'operatingTime' => $isEmptyRun ? '' : $duration($operatingMinutes),
+                    'sentAt' => $isEmptyRun ? null : $time($sentAt),
+                    'serviceTime' => $isEmptyRun ? '' : $duration($serviceMinutes),
                     'date' => filled($row['date']) ? Carbon::parse($row['date'])->format('d/m/Y') : null,
                     'code' => $row['code'],
                     'type' => $row['service_type'],
