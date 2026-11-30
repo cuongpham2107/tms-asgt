@@ -52,8 +52,9 @@ class TripKmSplitService
      *
      * @return list<array{km: float, at: Carbon, from_driver_id: ?int, to_driver_id: ?int, from_shift_id: ?int, to_shift_id: ?int}>
      */
-    private static function handoverPoints(Trip $trip, TripKmData $data): array
+    public static function handoverPoints(Trip $trip, ?TripKmData $data = null): array
     {
+        $data ??= TripKmData::forTrip($trip);
         $swaps = $data->swaps;
         $matched = self::matchUnlinkedSwaps($trip, $data);
 
@@ -74,7 +75,7 @@ class TripKmSplitService
 
             $points[] = [
                 'km' => (float) $anchor->km_reading,
-                'at' => $anchor->occurred_at ?? now(),
+                'at' => $anchor->effectiveOccurredAt() ?? now(),
                 'from_driver_id' => $firstSwap?->from_driver_id ?? $anchor->driver_id,
                 'to_driver_id' => $swap ? $swap->to_driver_id : $next?->driver_id,
                 'from_shift_id' => $anchor->shift_id ?? $firstSwap?->from_shift_id,

@@ -179,10 +179,14 @@ test('it exports trip summary sheet with hhhk order details and journey', functi
     expect($sheet1->getCell('O5')->getValue())->toBe('ASGL');
     expect($sheet1->getCell('P5')->getValue())->toBe('ALSC');
     expect($sheet1->getCell('Q5')->getValue())->toBe('Xe công ty');
-    expect($sheet1->getCell('U5')->getValue())->toBe('Đặng Ngọc Lợi');
-    expect((float) $sheet1->getCell('V5')->getValue())->toBe(25.5);
-    expect((float) $sheet1->getCell('W5')->getValue())->toBe(5.0);
-    expect((int) $sheet1->getCell('X5')->getValue())->toBe(12);
+    expect((int) $sheet1->getCell('U5')->getValue())->toBe(12);
+    expect($sheet1->getCell('Z5')->getValue())->toBe('Đặng Ngọc Lợi');
+    expect((float) $sheet1->getCell('AA5')->getValue())->toBe(25.5);
+    expect((float) $sheet1->getCell('AB5')->getValue())->toBe(5.0);
+    // Chuyến không đảo lái: các cột thời gian đảo lái để trống
+    expect($sheet1->getCell('AC5')->getValue())->toBe('');
+    expect($sheet1->getCell('AD5')->getValue())->toBe('');
+    expect($sheet1->getCell('AH5')->getValue())->toBe('');
 });
 
 test('it exports external order with single point to sheet 2 section 1', function () {

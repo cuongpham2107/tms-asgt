@@ -127,10 +127,27 @@ class TripExcelExportService
      */
     public function buildSpreadsheetFromRows(Collection $rows, ?Collection $trips = null, ?Collection $externalRows = null): Spreadsheet
     {
-        if ($trips !== null && $rows->contains(fn (array $row): bool => ! array_key_exists('driver_km_splits', $row))) {
+        $needsDriverSplits = $trips !== null && $rows->contains(function (array $row): bool {
+            if (! array_key_exists('driver_km_splits', $row)) {
+                return true;
+            }
+
+            $splits = $row['driver_km_splits'];
+
+            return is_array($splits)
+                && count($splits) >= 2
+                && ! array_key_exists('ended_at', $splits[0]);
+        });
+
+        if ($needsDriverSplits) {
             $splitsByTripId = $this->resolveTripDriverSplitsByTripId($trips);
             $rows = $rows->map(function (array $row) use ($splitsByTripId): array {
-                if (! array_key_exists('driver_km_splits', $row)) {
+                $splits = $row['driver_km_splits'] ?? null;
+                $missingEndedAt = is_array($splits)
+                    && count($splits) >= 2
+                    && ! array_key_exists('ended_at', $splits[0]);
+
+                if (! array_key_exists('driver_km_splits', $row) || $missingEndedAt) {
                     $tripId = $row['trip_id'] ?? null;
                     $row['driver_km_splits'] = $tripId !== null ? ($splitsByTripId[$tripId] ?? []) : [];
                 }
@@ -285,7 +302,7 @@ class TripExcelExportService
             1,
             (int) $rows->map(fn (array $row): int => max(0, count($row['driver_km_splits'] ?? []) - 1))->max(),
         );
-        $lastColIndex = 28 + ($maxSwapDrivers * 3) + ($includeStatusColumn ? 1 : 0);
+        $lastColIndex = 30 + ($maxSwapDrivers * 4) + ($includeStatusColumn ? 1 : 0);
         $lastCol = Coordinate::stringFromColumnIndex($lastColIndex);
 
         // 1. Tiêu đề lớn
@@ -317,25 +334,34 @@ class TripExcelExportService
             'R4' => 'Loại xe',
             'S4' => 'Ghi chú',
             'T4' => 'Hàng quay đầu',
-            'U4' => 'Họ tên lái xe',
-            'V4' => 'Km có hàng',
-            'W4' => 'Km không hàng',
-            'X4' => 'PCS',
-            'Y4' => 'GW',
-            'Z4' => 'Loại hàng',
-            'AA4' => 'Trọng tải tính cước',
-            'AB4' => 'Khu vực',
+            'U4' => 'PCS',
+            'V4' => 'GW',
+            'W4' => 'Loại hàng',
+            'X4' => 'Trọng tải tính cước',
+            'Y4' => 'Khu vực',
+            'Z4' => 'Họ tên lái xe',
+            'AA4' => 'Km có hàng',
+            'AB4' => 'Km không hàng',
+            'AC4' => 'Thời gian xe đến',
+            'AD4' => 'Thời gian đảo lái',
         ];
 
+        $dateTimeColIndices = [6, 7, 8, 9, 29, 30];
+
         for ($slot = 1; $slot <= $maxSwapDrivers; $slot++) {
-            $baseColIdx = 29 + (($slot - 1) * 3);
+            $baseColIdx = 31 + (($slot - 1) * 4);
             $nameCol = Coordinate::stringFromColumnIndex($baseColIdx);
             $loadedCol = Coordinate::stringFromColumnIndex($baseColIdx + 1);
             $emptyCol = Coordinate::stringFromColumnIndex($baseColIdx + 2);
+            $endTimeCol = Coordinate::stringFromColumnIndex($baseColIdx + 3);
 
             $headers["{$nameCol}4"] = $slot === 1 ? 'Họ tên lái xe đảo lái' : "Họ tên lái xe đảo lái {$slot}";
             $headers["{$loadedCol}4"] = 'Km có hàng';
             $headers["{$emptyCol}4"] = 'Km không hàng';
+            $headers["{$endTimeCol}4"] = ($slot === $maxSwapDrivers && $maxSwapDrivers > 1)
+                ? 'Thời gian hoàn thành'
+                : 'Thời gian hoàn thành hoặc đảo lái tiếp';
+            $dateTimeColIndices[] = $baseColIdx + 3;
         }
 
         if ($includeStatusColumn) {
@@ -363,7 +389,6 @@ class TripExcelExportService
             ],
         ];
         $sheet->getStyle("A4:{$lastCol}4")->applyFromArray($headerStyle);
-        $sheet->getRowDimension(4)->setRowHeight(35);
 
         // 3. Đổ dữ liệu từ các dòng đã lọc
         $row = 5;
@@ -383,10 +408,20 @@ class TripExcelExportService
             'alignment' => ['vertical' => Alignment::VERTICAL_CENTER],
         ]);
 
-        // Auto width các cột
-        for ($colIdx = 1; $colIdx <= $lastColIndex; $colIdx++) {
-            $sheet->getColumnDimension(Coordinate::stringFromColumnIndex($colIdx))->setAutoSize(true);
+        // Thu gọn độ rộng cột vừa với nội dung và tự tăng chiều cao header cho tiêu đề dài
+        $minWidths = [3 => 12.0];
+        foreach ($dateTimeColIndices as $dtColIdx) {
+            $minWidths[$dtColIdx] = 17.0;
         }
+
+        $this->fitColumnsAndHeaderHeight(
+            sheet: $sheet,
+            lastColIndex: $lastColIndex,
+            headerRows: [4],
+            dataRowRanges: $rows->isNotEmpty() ? [[5, $lastRow]] : [],
+            minWidths: $minWidths,
+            maxWidths: [5 => 36.0, 15 => 28.0, 19 => 34.0],
+        );
     }
 
     /**
@@ -858,11 +893,11 @@ class TripExcelExportService
     }
 
     /**
-     * Tách km có hàng / không hàng theo từng tài xế cho các chuyến có đảo lái.
+     * Tách km có hàng / không hàng và mốc thời gian kết thúc chặng theo từng tài xế cho các chuyến có đảo lái.
      * Trả về rỗng nếu chuyến không có đảo lái hoặc chỉ có 1 tài xế thực tế (self-swap).
      *
      * @param  Collection<int, Trip>  $trips
-     * @return array<int, list<array{driver_name: string, km_loaded: float, km_empty: float}>>
+     * @return array<int, list<array{driver_name: string, km_loaded: float, km_empty: float, ended_at: ?string}>>
      */
     private function resolveTripDriverSplitsByTripId(Collection $trips): array
     {
@@ -933,13 +968,34 @@ class TripExcelExportService
                 continue;
             }
 
+            $tripKmData = $kmDataByTrip[$tripId];
+            $handovers = TripKmSplitService::handoverPoints($trip, $tripKmData);
+            $endCheckpoint = $tripKmData->checkpoints
+                ->filter(fn (TripCheckpoint $cp): bool => ($cp->getRawOriginal('checkpoint_type') ?? $cp->checkpoint_type?->value) === CheckpointType::End->value)
+                ->sortBy(fn (TripCheckpoint $cp): array => [$cp->effectiveOccurredAt()?->getTimestamp() ?? 0, $cp->id])
+                ->last();
+            $tripEndedAt = $endCheckpoint?->effectiveOccurredAt() ?? $trip->completed_at;
+
             $splits = [];
-            foreach ($driverIds as $driverId) {
-                $km = TripKmSplitService::driverKm($trip, $driverId, $kmDataByTrip[$tripId]);
+            $driverCount = count($driverIds);
+            $handoverCursor = 0;
+
+            foreach ($driverIds as $idx => $driverId) {
+                $km = TripKmSplitService::driverKm($trip, $driverId, $tripKmData);
+                $endedAt = null;
+
+                if ($idx < $driverCount - 1) {
+                    $nextDriverId = $driverIds[$idx + 1];
+                    $endedAt = $this->resolveHandoverTimeBetweenDrivers($handovers, $driverId, $nextDriverId, $handoverCursor);
+                } else {
+                    $endedAt = $tripEndedAt;
+                }
+
                 $splits[] = [
                     'driver_name' => trim((string) ($driverNames->get($driverId) ?? '')),
                     'km_loaded' => round((float) $km['total_km_loaded'], 1),
                     'km_empty' => round((float) $km['total_km_empty'], 1),
+                    'ended_at' => $endedAt?->toDateTimeString(),
                 ];
             }
 
@@ -947,6 +1003,55 @@ class TripExcelExportService
         }
 
         return $result;
+    }
+
+    /**
+     * Tìm mốc thời gian bàn giao từ tài xế hiện tại sang tài xế tiếp theo trong danh sách handover theo thứ tự thời gian.
+     *
+     * @param  list<array{km: float, at: Carbon, from_driver_id: ?int, to_driver_id: ?int, from_shift_id: ?int, to_shift_id: ?int}>  $handovers
+     */
+    private function resolveHandoverTimeBetweenDrivers(array $handovers, int $fromDriverId, int $toDriverId, int &$cursor): ?Carbon
+    {
+        $total = count($handovers);
+
+        for ($i = $cursor; $i < $total; $i++) {
+            $point = $handovers[$i];
+            if ((int) ($point['from_driver_id'] ?? 0) === $fromDriverId && (int) ($point['to_driver_id'] ?? 0) === $toDriverId) {
+                $cursor = $i + 1;
+
+                return $point['at'];
+            }
+        }
+
+        for ($i = $cursor; $i < $total; $i++) {
+            $point = $handovers[$i];
+            if ((int) ($point['to_driver_id'] ?? 0) === $toDriverId && (int) ($point['from_driver_id'] ?? 0) !== $toDriverId) {
+                $cursor = $i + 1;
+
+                return $point['at'];
+            }
+        }
+
+        foreach ($handovers as $i => $point) {
+            if ((int) ($point['to_driver_id'] ?? 0) === $toDriverId && (int) ($point['from_driver_id'] ?? 0) !== $toDriverId) {
+                $cursor = max($cursor, $i + 1);
+
+                return $point['at'];
+            }
+        }
+
+        return null;
+    }
+
+    private function formatSplitDateTime(mixed $value): string
+    {
+        if ($value === null || $value === '') {
+            return '';
+        }
+
+        $carbon = $value instanceof Carbon ? $value : Carbon::parse((string) $value);
+
+        return $carbon->format('d/m/Y H:i');
     }
 
     /**
@@ -991,45 +1096,54 @@ class TripExcelExportService
         $sheet->setCellValue("T{$row}", ($data['is_return_trip'] ?? false) ? 'Hàng quay đầu' : '');
 
         $splits = is_array($data['driver_km_splits'] ?? null) ? $data['driver_km_splits'] : [];
-        if (count($splits) >= 2) {
+        $hasSwap = count($splits) >= 2;
+        if ($hasSwap) {
             $primarySplit = $splits[0];
             $primaryDriverName = ($primarySplit['driver_name'] ?? '') !== ''
                 ? $primarySplit['driver_name']
                 : ($data['driver_name'] ?? '');
             $primaryKmLoaded = (float) ($primarySplit['km_loaded'] ?? 0);
             $primaryKmEmpty = (float) ($primarySplit['km_empty'] ?? 0);
+            $firstSwapTime = $this->formatSplitDateTime($primarySplit['ended_at'] ?? null);
             $extraSplits = array_slice($splits, 1);
         } else {
             $primaryDriverName = $data['driver_name'] ?? '';
             $primaryKmLoaded = (float) ($data['km_loaded'] ?? 0);
             $primaryKmEmpty = (float) ($data['km_empty'] ?? 0);
+            $firstSwapTime = '';
             $extraSplits = [];
         }
 
-        $sheet->setCellValue("U{$row}", $primaryDriverName);
-        $sheet->setCellValue("V{$row}", $primaryKmLoaded > 0 ? $primaryKmLoaded : '');
-        $sheet->setCellValue("W{$row}", $primaryKmEmpty > 0 ? $primaryKmEmpty : '');
-        $sheet->setCellValue("X{$row}", ($data['pcs'] ?? 0) > 0 ? $data['pcs'] : '');
-        $sheet->setCellValue("Y{$row}", ($data['gw'] ?? 0) > 0 ? $data['gw'] : '');
-        $sheet->setCellValue("Z{$row}", $data['cargo_type'] ?? '');
-        $sheet->setCellValue("AA{$row}", ($data['chargeable_weight'] ?? 0) > 0 ? $data['chargeable_weight'] : '');
-        $sheet->setCellValue("AB{$row}", $data['area'] ?? '');
+        $sheet->setCellValue("U{$row}", ($data['pcs'] ?? 0) > 0 ? $data['pcs'] : '');
+        $sheet->setCellValue("V{$row}", ($data['gw'] ?? 0) > 0 ? $data['gw'] : '');
+        $sheet->setCellValue("W{$row}", $data['cargo_type'] ?? '');
+        $sheet->setCellValue("X{$row}", ($data['chargeable_weight'] ?? 0) > 0 ? $data['chargeable_weight'] : '');
+        $sheet->setCellValue("Y{$row}", $data['area'] ?? '');
+
+        $sheet->setCellValue("Z{$row}", $primaryDriverName);
+        $sheet->setCellValue("AA{$row}", $primaryKmLoaded > 0 ? $primaryKmLoaded : '');
+        $sheet->setCellValue("AB{$row}", $primaryKmEmpty > 0 ? $primaryKmEmpty : '');
+        $sheet->setCellValue("AC{$row}", $hasSwap && $timeA ? $timeA->format('d/m/Y H:i') : '');
+        $sheet->setCellValue("AD{$row}", $firstSwapTime);
 
         for ($slot = 0; $slot < $maxSwapDrivers; $slot++) {
-            $baseColIdx = 29 + ($slot * 3);
+            $baseColIdx = 31 + ($slot * 4);
             $nameCol = Coordinate::stringFromColumnIndex($baseColIdx);
             $loadedCol = Coordinate::stringFromColumnIndex($baseColIdx + 1);
             $emptyCol = Coordinate::stringFromColumnIndex($baseColIdx + 2);
+            $endTimeCol = Coordinate::stringFromColumnIndex($baseColIdx + 3);
             $swapSplit = $extraSplits[$slot] ?? null;
 
             $sheet->setCellValue("{$nameCol}{$row}", $swapSplit['driver_name'] ?? '');
             $sheet->setCellValue("{$loadedCol}{$row}", ($swapSplit && ($swapSplit['km_loaded'] ?? 0) > 0) ? $swapSplit['km_loaded'] : '');
             $sheet->setCellValue("{$emptyCol}{$row}", ($swapSplit && ($swapSplit['km_empty'] ?? 0) > 0) ? $swapSplit['km_empty'] : '');
+            $sheet->setCellValue("{$endTimeCol}{$row}", $swapSplit ? $this->formatSplitDateTime($swapSplit['ended_at'] ?? null) : '');
             $sheet->getStyle("{$loadedCol}{$row}:{$emptyCol}{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
+            $sheet->getStyle("{$endTimeCol}{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
         }
 
         if ($includeStatusColumn) {
-            $statusCol = Coordinate::stringFromColumnIndex(29 + ($maxSwapDrivers * 3));
+            $statusCol = Coordinate::stringFromColumnIndex(31 + ($maxSwapDrivers * 4));
             $sheet->setCellValue("{$statusCol}{$row}", $data['trip_status'] ?? '');
             $sheet->getStyle("{$statusCol}{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
         }
@@ -1039,8 +1153,12 @@ class TripExcelExportService
         $sheet->getStyle("F{$row}:N{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
         $sheet->getStyle("Q{$row}:R{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
         $sheet->getStyle("T{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
-        $sheet->getStyle("V{$row}:AA{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
-        $sheet->getStyle("AB{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+        $sheet->getStyle("U{$row}:V{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
+        $sheet->getStyle("W{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+        $sheet->getStyle("X{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
+        $sheet->getStyle("Y{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+        $sheet->getStyle("AA{$row}:AB{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
+        $sheet->getStyle("AC{$row}:AD{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
     }
 
     /**
@@ -1293,9 +1411,161 @@ class TripExcelExportService
             'alignment' => ['vertical' => Alignment::VERTICAL_CENTER],
         ]);
 
-        foreach (range(1, count($headers)) as $colIndex) {
-            $sheet->getColumnDimension(Coordinate::stringFromColumnIndex($colIndex))->setAutoSize(true);
+        $sheet2DataRanges = [];
+        if ($singlePointOrders->isNotEmpty()) {
+            $sheet2DataRanges[] = [3, $singleEndRow];
         }
+        if ($multiPointOrders->isNotEmpty()) {
+            $sheet2DataRanges[] = [$headerRow2 + 1, $multiEndRow];
+        }
+
+        $this->fitColumnsAndHeaderHeight(
+            sheet: $sheet,
+            lastColIndex: count($headers),
+            headerRows: [2, $headerRow2],
+            dataRowRanges: $sheet2DataRanges,
+            minWidths: [3 => 12.0, 10 => 17.0, 11 => 17.0, 12 => 17.0, 13 => 17.0, 14 => 17.0],
+            maxWidths: [5 => 34.0, 6 => 34.0, 18 => 34.0],
+        );
+    }
+
+    /**
+     * Thu gọn độ rộng cột theo độ dài nội dung thực tế (thay cho setAutoSize tính luôn header dài),
+     * đồng thời tự tăng chiều cao các dòng header khi tiêu đề xuống nhiều dòng.
+     *
+     * @param  list<int>  $headerRows
+     * @param  list<array{0: int, 1: int}>  $dataRowRanges
+     * @param  array<int, float>  $minWidths
+     * @param  array<int, float>  $maxWidths
+     */
+    private function fitColumnsAndHeaderHeight(
+        Worksheet $sheet,
+        int $lastColIndex,
+        array $headerRows,
+        array $dataRowRanges,
+        array $minWidths = [],
+        array $maxWidths = [],
+    ): void {
+        $colWidths = [];
+        $primaryHeaderRow = $headerRows[0] ?? null;
+
+        for ($colIdx = 1; $colIdx <= $lastColIndex; $colIdx++) {
+            $colLetter = Coordinate::stringFromColumnIndex($colIdx);
+            $maxDataLen = 0;
+
+            foreach ($dataRowRanges as [$startRow, $endRow]) {
+                for ($r = $startRow; $r <= $endRow; $r++) {
+                    $cellValue = (string) $sheet->getCell("{$colLetter}{$r}")->getFormattedValue();
+                    if ($cellValue === '') {
+                        continue;
+                    }
+
+                    foreach (preg_split('/\R/u', $cellValue) ?: [$cellValue] as $line) {
+                        $lineLen = mb_strlen(trim($line));
+                        if ($lineLen > $maxDataLen) {
+                            $maxDataLen = $lineLen;
+                        }
+                    }
+                }
+            }
+
+            $headerText = $primaryHeaderRow !== null
+                ? trim((string) $sheet->getCell("{$colLetter}{$primaryHeaderRow}")->getValue())
+                : '';
+
+            $longestHeaderWord = 0;
+            foreach (preg_split('/\s+/u', $headerText) ?: [] as $word) {
+                $wordLen = mb_strlen($word);
+                if ($wordLen > $longestHeaderWord) {
+                    $longestHeaderWord = $wordLen;
+                }
+            }
+
+            // Đủ gọn theo nội dung nhưng giữ mức tối thiểu hợp lý để tiêu đề dài không wrap quá 4 dòng.
+            $headerMinWidth = $headerText !== ''
+                ? min(19.0, max(8.5, ceil(mb_strlen($headerText) / 4) + 3.0, min(14.0, $longestHeaderWord + 3.0)))
+                : 8.5;
+            $floorWidth = max($minWidths[$colIdx] ?? 8.5, $headerMinWidth);
+            $ceilWidth = $maxWidths[$colIdx] ?? 32.0;
+
+            $contentWidth = $maxDataLen > 0 ? ($maxDataLen * 1.08) + 3.0 : $floorWidth;
+            $finalWidth = round(min($ceilWidth, max($floorWidth, $contentWidth)), 1);
+
+            $colWidths[$colIdx] = $finalWidth;
+            $sheet->getColumnDimension($colLetter)
+                ->setAutoSize(false)
+                ->setWidth($finalWidth);
+        }
+
+        foreach ($headerRows as $headerRow) {
+            $maxLines = 2;
+
+            for ($colIdx = 1; $colIdx <= $lastColIndex; $colIdx++) {
+                $colLetter = Coordinate::stringFromColumnIndex($colIdx);
+                $headerText = trim((string) $sheet->getCell("{$colLetter}{$headerRow}")->getValue());
+                if ($headerText === '') {
+                    continue;
+                }
+
+                $lines = $this->estimateWrappedLines($headerText, $colWidths[$colIdx]);
+                if ($lines > $maxLines) {
+                    $maxLines = $lines;
+                }
+            }
+
+            $sheet->getRowDimension($headerRow)->setRowHeight(max(34.0, ($maxLines * 14.5) + 10.0));
+        }
+    }
+
+    /**
+     * Ước lượng số dòng hiển thị khi bật wrapText trong Excel cho tiêu đề chữ đậm.
+     */
+    private function estimateWrappedLines(string $text, float $columnWidth): int
+    {
+        $text = trim($text);
+        if ($text === '') {
+            return 1;
+        }
+
+        // Trừ ~2 ký tự lề/nút lọc và bù độ rộng ký tự chữ đậm tiếng Việt.
+        $charsPerLine = max(4, (int) floor(($columnWidth - 2.0) / 1.15));
+        $lines = 0;
+
+        foreach (preg_split('/\R/u', $text) ?: [$text] as $paragraph) {
+            $words = preg_split('/\s+/u', trim($paragraph)) ?: [];
+            if ($words === [] || $words === ['']) {
+                $lines++;
+
+                continue;
+            }
+
+            $currentLineLen = 0;
+            $lines++;
+
+            foreach ($words as $word) {
+                $wordLen = mb_strlen($word);
+                if ($currentLineLen === 0) {
+                    if ($wordLen > $charsPerLine) {
+                        $lines += (int) ceil($wordLen / $charsPerLine) - 1;
+                        $currentLineLen = $wordLen % $charsPerLine ?: $charsPerLine;
+                    } else {
+                        $currentLineLen = $wordLen;
+                    }
+                } elseif ($currentLineLen + 1 + $wordLen <= $charsPerLine) {
+                    $currentLineLen += 1 + $wordLen;
+                } else {
+                    $lines++;
+                    if ($wordLen > $charsPerLine) {
+                        $lines += (int) ceil($wordLen / $charsPerLine) - 1;
+                        $currentLineLen = $wordLen % $charsPerLine ?: $charsPerLine;
+                    } else {
+                        $currentLineLen = $wordLen;
+                    }
+                }
+            }
+        }
+
+        return max(1, $lines);
     }
 
     /**

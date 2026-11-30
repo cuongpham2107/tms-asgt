@@ -1369,7 +1369,7 @@ test('trip statistics report and excel export display external_driver_name for r
     $spreadsheet = app(TripExcelExportService::class)
         ->buildSpreadsheetFromRows($component->instance()->getAllRows(), $component->instance()->getFilteredTrips());
 
-    expect($spreadsheet->getSheet(0)->getCell('U5')->getValue())->toBe('Nguyễn Văn Thuê Ngoài');
+    expect($spreadsheet->getSheet(0)->getCell('Z5')->getValue())->toBe('Nguyễn Văn Thuê Ngoài');
 });
 
 test('summary sheet column P only displays ACSV, ALSC, NCTS and leaves others empty', function () {
@@ -1640,8 +1640,8 @@ test('trip statistics table includes area column and maps PROVINCE to Điểm kh
     $spreadsheet = app(TripExcelExportService::class)
         ->buildSpreadsheetFromRows($filteredByArea->instance()->getAllRows(), $filteredByArea->instance()->getFilteredTrips());
 
-    expect($spreadsheet->getSheet(0)->getCell('AB4')->getValue())->toBe('Khu vực')
-        ->and($spreadsheet->getSheet(0)->getCell('AB5')->getValue())->toBe('Điểm khác');
+    expect($spreadsheet->getSheet(0)->getCell('Y4')->getValue())->toBe('Khu vực')
+        ->and($spreadsheet->getSheet(0)->getCell('Y5')->getValue())->toBe('Điểm khác');
 
     $filteredByArea->call('resetFilters');
     expect($filteredByArea->get('areaId'))->toBeNull();
@@ -1899,18 +1899,143 @@ test('trip excel summary splits km by driver when trip has driver swap', functio
         'occurred_at' => Carbon::parse('2026-04-10 11:30:00'),
     ]);
 
+    TripCheckpoint::create([
+        'trip_id' => $trip->id,
+        'order_id' => $order->id,
+        'driver_id' => $driverSecond->id,
+        'checkpoint_type' => CheckpointType::End,
+        'km_reading' => 153901,
+        'occurred_at' => Carbon::parse('2026-04-10 11:45:00'),
+    ]);
+
     $spreadsheet = app(TripExcelExportService::class)->buildSpreadsheet(collect([$trip->fresh(['vehicle', 'driver', 'orders.customer', 'orders.area', 'orders.pickupLocation', 'orders.deliveryPoints.location', 'orders.tripCheckpoints', 'checkpoints', 'startLocation.area', 'endLocation.area'])]));
     $sheet = $spreadsheet->getSheet(0);
 
-    expect($sheet->getCell('AC4')->getValue())->toBe('Họ tên lái xe đảo lái')
-        ->and($sheet->getCell('AD4')->getValue())->toBe('Km có hàng')
-        ->and($sheet->getCell('AE4')->getValue())->toBe('Km không hàng')
-        ->and($sheet->getCell('U5')->getValue())->toBe('Đỗ Văn Thìn')
-        ->and($sheet->getCell('V5')->getValue())->toBe('')
-        ->and((float) $sheet->getCell('W5')->getValue())->toBe(3.0)
-        ->and($sheet->getCell('AC5')->getValue())->toBe('Trần Văn Thích')
-        ->and((float) $sheet->getCell('AD5')->getValue())->toBe(6.0)
-        ->and($sheet->getCell('AE5')->getValue())->toBe('');
+    expect($sheet->getCell('Z4')->getValue())->toBe('Họ tên lái xe')
+        ->and($sheet->getCell('AA4')->getValue())->toBe('Km có hàng')
+        ->and($sheet->getCell('AB4')->getValue())->toBe('Km không hàng')
+        ->and($sheet->getCell('AC4')->getValue())->toBe('Thời gian xe đến')
+        ->and($sheet->getCell('AD4')->getValue())->toBe('Thời gian đảo lái')
+        ->and($sheet->getCell('AE4')->getValue())->toBe('Họ tên lái xe đảo lái')
+        ->and($sheet->getCell('AF4')->getValue())->toBe('Km có hàng')
+        ->and($sheet->getCell('AG4')->getValue())->toBe('Km không hàng')
+        ->and($sheet->getCell('AH4')->getValue())->toBe('Thời gian hoàn thành hoặc đảo lái tiếp')
+        ->and($sheet->getCell('Z5')->getValue())->toBe('Đỗ Văn Thìn')
+        ->and($sheet->getCell('AA5')->getValue())->toBe('')
+        ->and((float) $sheet->getCell('AB5')->getValue())->toBe(3.0)
+        ->and($sheet->getCell('AC5')->getValue())->toBe($sheet->getCell('F5')->getValue())
+        ->and($sheet->getCell('AD5')->getValue())->toBe('10/04/2026 09:30')
+        ->and($sheet->getCell('AE5')->getValue())->toBe('Trần Văn Thích')
+        ->and((float) $sheet->getCell('AF5')->getValue())->toBe(6.0)
+        ->and($sheet->getCell('AG5')->getValue())->toBe('')
+        ->and($sheet->getCell('AH5')->getValue())->toBe('10/04/2026 11:45')
+        ->and($sheet->getColumnDimension('M')->getAutoSize())->toBeFalse()
+        ->and($sheet->getColumnDimension('M')->getWidth())->toBeLessThanOrEqual(22.0)
+        ->and($sheet->getRowDimension(4)->getRowHeight())->toBeGreaterThan(35.0);
+});
+
+test('trip excel summary supports multi-swap timeline with next swap time and final end time', function () {
+    $driver1 = User::factory()->create(['name' => 'Trần Văn Thích']);
+    $driver2 = User::factory()->create(['name' => 'Tạ Văn Kết']);
+    $driver3 = User::factory()->create(['name' => 'Đỗ Văn Thìn']);
+
+    $trip = Trip::create([
+        'trip_code' => 'TRIP-MULTI-SWAP-TIME',
+        'vehicle_id' => $this->vehicle->id,
+        'driver_id' => $driver3->id,
+        'status' => TripStatus::Completed,
+        'started_at' => Carbon::parse('2026-11-29 05:12:00'),
+        'completed_at' => Carbon::parse('2026-11-29 14:57:00'),
+        'start_km' => 154359,
+        'end_km' => 154378,
+        'total_km' => 19,
+        'total_km_loaded' => 13,
+        'total_km_empty' => 6,
+    ]);
+
+    $order = Order::create([
+        'order_code' => 'ORD-MULTI-SWAP-TIME',
+        'customer_id' => $this->customer->id,
+        'created_by' => $driver1->id,
+        'area_id' => $this->area->id,
+        'trip_id' => $trip->id,
+        'type' => OrderType::Hhhk,
+        'status' => OrderStatus::Completed,
+        'pickup_location_id' => $this->pickupLocation->id,
+    ]);
+
+    TripCheckpoint::create([
+        'trip_id' => $trip->id,
+        'order_id' => $order->id,
+        'driver_id' => $driver1->id,
+        'checkpoint_type' => CheckpointType::ArrivedPickup,
+        'km_reading' => 154361,
+        'occurred_at' => Carbon::parse('2026-11-29 05:12:00'),
+    ]);
+    $swapCp1 = TripCheckpoint::create([
+        'trip_id' => $trip->id,
+        'order_id' => $order->id,
+        'driver_id' => $driver1->id,
+        'checkpoint_type' => CheckpointType::DriverSwap,
+        'km_reading' => 154361,
+        'occurred_at' => Carbon::parse('2026-11-29 05:56:00'),
+    ]);
+    DriverSwap::create([
+        'trip_id' => $trip->id,
+        'from_driver_id' => $driver1->id,
+        'to_driver_id' => $driver2->id,
+        'checkpoint_id' => $swapCp1->id,
+        'handover_km' => 154361,
+        'reason' => DriverSwapReason::CargoNotUnloaded,
+        'created_by' => $driver1->id,
+    ]);
+    $swapCp2 = TripCheckpoint::create([
+        'trip_id' => $trip->id,
+        'order_id' => $order->id,
+        'driver_id' => $driver2->id,
+        'checkpoint_type' => CheckpointType::DriverSwap,
+        'km_reading' => 154371,
+        'occurred_at' => Carbon::parse('2026-11-29 13:39:00'),
+    ]);
+    DriverSwap::create([
+        'trip_id' => $trip->id,
+        'from_driver_id' => $driver2->id,
+        'to_driver_id' => $driver3->id,
+        'checkpoint_id' => $swapCp2->id,
+        'handover_km' => 154371,
+        'reason' => DriverSwapReason::CargoNotUnloaded,
+        'created_by' => $driver2->id,
+    ]);
+    TripCheckpoint::create([
+        'trip_id' => $trip->id,
+        'order_id' => $order->id,
+        'driver_id' => $driver3->id,
+        'checkpoint_type' => CheckpointType::Completed,
+        'km_reading' => 154374,
+        'occurred_at' => Carbon::parse('2026-11-29 14:45:00'),
+    ]);
+    TripCheckpoint::create([
+        'trip_id' => $trip->id,
+        'order_id' => $order->id,
+        'driver_id' => $driver3->id,
+        'checkpoint_type' => CheckpointType::End,
+        'km_reading' => 154378,
+        'occurred_at' => Carbon::parse('2026-11-29 14:57:00'),
+    ]);
+
+    $spreadsheet = app(TripExcelExportService::class)->buildSpreadsheet(collect([$trip->fresh(['vehicle', 'driver', 'orders.customer', 'orders.area', 'orders.pickupLocation', 'orders.deliveryPoints.location', 'orders.tripCheckpoints', 'checkpoints', 'startLocation.area', 'endLocation.area'])]));
+    $sheet = $spreadsheet->getSheet(0);
+
+    expect($sheet->getCell('AH4')->getValue())->toBe('Thời gian hoàn thành hoặc đảo lái tiếp')
+        ->and($sheet->getCell('AI4')->getValue())->toBe('Họ tên lái xe đảo lái 2')
+        ->and($sheet->getCell('AL4')->getValue())->toBe('Thời gian hoàn thành')
+        ->and($sheet->getCell('Z5')->getValue())->toBe('Trần Văn Thích')
+        ->and($sheet->getCell('AC5')->getValue())->toBe('29/11/2026 05:12')
+        ->and($sheet->getCell('AD5')->getValue())->toBe('29/11/2026 05:56')
+        ->and($sheet->getCell('AE5')->getValue())->toBe('Tạ Văn Kết')
+        ->and($sheet->getCell('AH5')->getValue())->toBe('29/11/2026 13:39')
+        ->and($sheet->getCell('AI5')->getValue())->toBe('Đỗ Văn Thìn')
+        ->and($sheet->getCell('AL5')->getValue())->toBe('29/11/2026 14:57');
 });
 
 test('trip excel summary displays rented vehicle owner name when available', function () {
@@ -2123,14 +2248,14 @@ test('trip excel export includes trip status column when includeStatusColumn is 
     $trips = collect([$completedTrip, $cancelledTrip, $inProgressTrip]);
 
     $withStatus = app(TripExcelExportService::class)->buildSpreadsheet($trips, includeStatusColumn: true)->getSheet(0);
-    expect($withStatus->getCell('AF4')->getValue())->toBe('Trạng thái chuyến')
-        ->and($withStatus->getCell('AF5')->getValue())->toBe('Hoàn thành')
-        ->and($withStatus->getCell('AF6')->getValue())->toBe('Đã huỷ')
-        ->and($withStatus->getCell('AF7')->getValue())->toBe('Chưa hoàn thành (Đi giao hàng)');
+    expect($withStatus->getCell('AI4')->getValue())->toBe('Trạng thái chuyến')
+        ->and($withStatus->getCell('AI5')->getValue())->toBe('Hoàn thành')
+        ->and($withStatus->getCell('AI6')->getValue())->toBe('Đã huỷ')
+        ->and($withStatus->getCell('AI7')->getValue())->toBe('Chưa hoàn thành (Đi giao hàng)');
 
     // Mặc định (Bảng kê) không có cột Trạng thái chuyến
     $withoutStatus = app(TripExcelExportService::class)->buildSpreadsheet($trips)->getSheet(0);
-    expect($withoutStatus->getCell('AF4')->getValue())->toBeNull();
+    expect($withoutStatus->getCell('AI4')->getValue())->toBeNull();
 });
 
 test('switching date presets reuses the shared rows cache instead of clearing it', function () {
