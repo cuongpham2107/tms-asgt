@@ -20,9 +20,11 @@ use App\Models\Order;
 use App\Models\OrderCharge;
 use App\Models\Trip;
 use App\Models\TripCheckpoint;
+use App\Models\User;
 use App\Services\Billing\OrderChargeCalculator;
 use App\Services\Export\BillingStatement\BillingStatementExporter;
 use App\Services\Export\BillingStatement\BillingStatementTemplates;
+use App\Services\Export\TripExcelBatchExportService;
 use App\Services\Export\TripExcelExportService;
 use App\Services\Import\OrderPackagesImporter;
 use App\Services\Trip\DeliveryProgressSyncService;
@@ -415,7 +417,7 @@ class TripStatisticsReport extends Page
                 ->label('Xuất Excel (.xlsx)')
                 ->icon('heroicon-m-arrow-down-tray')
                 ->color('success')
-                ->action(fn (): StreamedResponse => $this->exportExcel()),
+                ->action(fn (): ?StreamedResponse => $this->exportExcel()),
             $this->exportBillingStatementAction(),
         ];
     }
@@ -2514,12 +2516,11 @@ class TripStatisticsReport extends Page
         }
     }
 
-    public function exportExcel(): StreamedResponse
+    public function exportExcel(): ?StreamedResponse
     {
         $baseRows = $this->sortRows(
             $this->filterRowsByJourney($this->filterRowsByArea($this->getBaseFilteredRows()))
         );
-        $trips = $this->getFilteredTrips();
         $cargoRows = $baseRows
             ->filter(fn (array $row): bool => in_array($row['service_type'] ?? '', ['HHHK', 'Hàng ngoài'], true))
             ->values()
@@ -2541,9 +2542,39 @@ class TripStatisticsReport extends Page
             $tabSuffix = 'Tong-hop';
         }
 
+        $filename = "Bao-cao-thong-ke-{$tabSuffix}-".now()->format('Ymd-His').'.xlsx';
+
+        /** @var TripExcelBatchExportService $batchExportService */
+        $batchExportService = app(TripExcelBatchExportService::class);
+        $user = auth()->user();
+
+        if ($user instanceof User && $batchExportService->shouldQueue($summaryRows->count())) {
+            $rowRefs = $summaryRows
+                ->map(static fn (array $row): array => [
+                    'trip_id' => isset($row['trip_id']) ? (int) $row['trip_id'] : null,
+                    'order_id' => isset($row['order_id']) ? (int) $row['order_id'] : null,
+                ])
+                ->values()
+                ->all();
+
+            $externalOrderIds = $cargoRows
+                ->pluck('order_id')
+                ->filter()
+                ->map(static fn (mixed $id): int => (int) $id)
+                ->unique()
+                ->values()
+                ->all();
+
+            $batchExportService->dispatchForRowRefs($user, $rowRefs, $externalOrderIds, $filename);
+            $batchExportService->notifyQueued(count($rowRefs), 'dòng');
+
+            return null;
+        }
+
+        $trips = $this->getFilteredTrips();
+
         /** @var TripExcelExportService $exportService */
         $exportService = app(TripExcelExportService::class);
-        $filename = "Bao-cao-thong-ke-{$tabSuffix}-".now()->format('Ymd-His').'.xlsx';
 
         return $exportService->exportFromRows($summaryRows, $trips, $filename, $cargoRows);
     }

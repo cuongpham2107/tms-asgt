@@ -42,6 +42,32 @@ class TripExcelExportService
     /** @var array<int, string> */
     private const ALLOWED_SUMMARY_WAREHOUSES = ['ACSV', 'ALSC', 'NCTS'];
 
+    /** @var list<string> */
+    public const TRIP_EAGER_RELATIONS = [
+        'vehicle',
+        'driver',
+        'orders.customer',
+        'orders.area',
+        'orders.pickupLocation',
+        'orders.deliveryPoints.location',
+        'orders.tripCheckpoints.deliveryPoint.location',
+        'checkpoints.deliveryPoint.location',
+        'startLocation.area',
+        'endLocation.area',
+    ];
+
+    /** @var list<string> */
+    public const ORDER_EAGER_RELATIONS = [
+        'customer',
+        'area',
+        'pickupLocation',
+        'deliveryPoints.location',
+        'trip.vehicle',
+        'trip.driver',
+        'trip.checkpoints.deliveryPoint.location',
+        'tripCheckpoints.deliveryPoint.location',
+    ];
+
     /** Quan hệ của đơn mà buildJourneyString đọc. */
     private const JOURNEY_RELATIONS = [
         'pickupLocation',
@@ -184,6 +210,47 @@ class TripExcelExportService
         $spreadsheet->setActiveSheetIndex(0);
 
         return $spreadsheet;
+    }
+
+    /**
+     * Dựng Workbook 2 sheet từ danh sách dòng tổng hợp đã tính sẵn (dùng cho batch export ở nền).
+     *
+     * @param  Collection<int, array<string, mixed>>  $rows
+     * @param  Collection<int, Order>  $externalOrders
+     */
+    public function buildSpreadsheetFromPreparedRows(
+        Collection $rows,
+        Collection $externalOrders,
+        bool $includeStatusColumn = false,
+    ): Spreadsheet {
+        $spreadsheet = new Spreadsheet;
+
+        $sheet1 = $spreadsheet->getActiveSheet();
+        $sheet1->setTitle('Bảng tổng hợp chuyến phục vụ');
+        $this->buildTripSummarySheetFromRows($sheet1, $rows, $includeStatusColumn);
+
+        $sheet2 = $spreadsheet->createSheet();
+        $sheet2->setTitle('Bảng dữ liệu hàng ngoài');
+        $this->buildExternalCargoSheetFromOrders($sheet2, $externalOrders);
+
+        $spreadsheet->setActiveSheetIndex(0);
+
+        return $spreadsheet;
+    }
+
+    /**
+     * Ghi Spreadsheet ra file `.xlsx` trên đĩa và giải phóng bộ nhớ (an toàn cho queue worker dài hạn).
+     */
+    public function saveSpreadsheetToPath(Spreadsheet $spreadsheet, string $absolutePath): void
+    {
+        $directory = dirname($absolutePath);
+        if (! is_dir($directory)) {
+            mkdir($directory, 0755, true);
+        }
+
+        $writer = new Xlsx($spreadsheet);
+        $writer->save($absolutePath);
+        $spreadsheet->disconnectWorksheets();
     }
 
     /**
@@ -1308,6 +1375,17 @@ class TripExcelExportService
     {
         // Lấy tất cả đơn hàng ngoài từ các chuyến
         $externalOrders = $trips->flatMap(fn (Trip $trip) => $trip->orders)
+            ->filter(fn (Order $order) => $order->type === OrderType::External || $order->type?->value === 'external');
+
+        $this->buildExternalCargoSheetFromOrders($sheet, $externalOrders);
+    }
+
+    /**
+     * @param  Collection<int, Order>  $externalOrders
+     */
+    protected function buildExternalCargoSheetFromOrders(Worksheet $sheet, Collection $externalOrders): void
+    {
+        $externalOrders = $externalOrders
             ->filter(fn (Order $order) => $order->type === OrderType::External || $order->type?->value === 'external');
 
         $singlePointOrders = $externalOrders->filter(fn (Order $o) => $o->deliveryPoints->count() <= 1);

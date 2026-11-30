@@ -58,6 +58,11 @@ Schedule::command('model:prune', ['--model' => [DatabaseNotification::class]])
     ->hourly()
     ->name('prune-database-notifications');
 
+Schedule::command('exports:prune-trip-excel')
+    ->dailyAt('03:00')
+    ->name('prune-trip-excel-exports')
+    ->withoutOverlapping();
+
 Schedule::command('db:backup --keep=3')
     ->dailyAt('01:00')
     ->name('daily-database-backup')

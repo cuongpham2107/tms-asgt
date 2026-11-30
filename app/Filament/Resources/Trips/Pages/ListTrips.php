@@ -12,6 +12,8 @@ use App\Filament\Resources\Trips\Actions\ExportTripsExcelAction;
 use App\Filament\Resources\Trips\TripResource;
 use App\Models\Area;
 use App\Models\Trip;
+use App\Models\User;
+use App\Services\Export\TripExcelBatchExportService;
 use App\Services\Export\TripExcelExportService;
 use App\Services\Km\DriverMonthlyKmReportService;
 use App\Services\Shift\ShiftScheduleService;
@@ -518,10 +520,32 @@ class ListTrips extends ListRecords
             ]);
     }
 
-    public function exportExcel(?TripExcelExportService $exportService = null, array $data = []): StreamedResponse
+    public function exportExcel(?TripExcelExportService $exportService = null, array $data = []): ?StreamedResponse
     {
         $exportService ??= app(TripExcelExportService::class);
         $query = empty($data) ? $this->getTableQuery() : $this->getExportTripsQuery($data);
+
+        /** @var TripExcelBatchExportService $batchExportService */
+        $batchExportService = app(TripExcelBatchExportService::class);
+        $user = Auth::user();
+
+        if ($user instanceof User) {
+            $tripIds = (clone $query)
+                ->setEagerLoads([])
+                ->pluck('trips.id')
+                ->map(static fn (mixed $id): int => (int) $id)
+                ->unique()
+                ->values()
+                ->all();
+
+            if ($batchExportService->shouldQueue(count($tripIds))) {
+                $filename = 'Tong-hop-chuyen-phuc-vu-'.now()->format('Ymd-His').'.xlsx';
+                $batchExportService->dispatchForTrips($user, $tripIds, $filename, includeStatusColumn: true);
+                $batchExportService->notifyQueued(count($tripIds), 'chuyến');
+
+                return null;
+            }
+        }
 
         return $exportService->export($query, includeStatusColumn: true);
     }

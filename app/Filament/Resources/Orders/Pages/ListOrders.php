@@ -12,6 +12,8 @@ use App\Filament\Resources\Orders\Actions\ExportOrdersExcelAction;
 use App\Filament\Resources\Orders\OrderResource;
 use App\Models\Area;
 use App\Models\Order;
+use App\Models\User;
+use App\Services\Export\TripExcelBatchExportService;
 use App\Services\Export\TripExcelExportService;
 use App\Services\Shift\ShiftScheduleService;
 use Carbon\Carbon;
@@ -158,10 +160,32 @@ class ListOrders extends ListRecords
         ];
     }
 
-    public function exportExcel(?TripExcelExportService $exportService = null, array $data = []): StreamedResponse
+    public function exportExcel(?TripExcelExportService $exportService = null, array $data = []): ?StreamedResponse
     {
         $exportService ??= app(TripExcelExportService::class);
         $query = empty($data) ? $this->getTableQuery() : $this->getExportOrdersQuery($data);
+
+        /** @var TripExcelBatchExportService $batchExportService */
+        $batchExportService = app(TripExcelBatchExportService::class);
+        $user = Auth::user();
+
+        if ($user instanceof User) {
+            $orderIds = (clone $query)
+                ->setEagerLoads([])
+                ->pluck('orders.id')
+                ->map(static fn (mixed $id): int => (int) $id)
+                ->unique()
+                ->values()
+                ->all();
+
+            if ($batchExportService->shouldQueue(count($orderIds))) {
+                $filename = 'Tong-hop-don-hang-'.now()->format('Ymd-His').'.xlsx';
+                $batchExportService->dispatchForOrders($user, $orderIds, $filename);
+                $batchExportService->notifyQueued(count($orderIds), 'đơn hàng');
+
+                return null;
+            }
+        }
 
         return $exportService->exportFromOrders($query);
     }

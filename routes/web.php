@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\PublicTripTrackingController;
 use App\Http\Controllers\PublicVehicleTrackingController;
+use App\Http\Controllers\TripExcelExportDownloadController;
 use App\Http\Controllers\TripPhotoDownloadController;
 use App\Http\Middleware\ValidateTrackingSignature;
 use Illuminate\Support\Facades\Route;
@@ -28,6 +29,13 @@ Route::middleware([ValidateTrackingSignature::class, 'throttle:120,1'])->prefix(
 Route::middleware(['web', 'auth'])->group(function () {
     Route::get('/trips/{trip}/photos/download', [TripPhotoDownloadController::class, 'downloadAll'])
         ->name('trips.photos.download-zip');
+});
+
+// Tải file Excel xuất ở nền (URL có chữ ký + thời hạn 24h + kiểm tra đúng người yêu cầu)
+Route::middleware(['web', 'auth', 'signed'])->group(function () {
+    Route::get('/exports/trip-excel/{exportId}', TripExcelExportDownloadController::class)
+        ->whereUuid('exportId')
+        ->name('exports.trip-excel.download');
 });
 
 // Chính sách quyền riêng tư (Privacy Policy) cho Apple App Store & Google Play Console

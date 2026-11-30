@@ -102,6 +102,6 @@ class ExportOrdersExcelAction
                         ->inline(false),
                 ]),
             ])
-            ->action(fn (array $data, ListOrders $livewire, TripExcelExportService $exportService): StreamedResponse => $livewire->exportExcel($exportService, $data));
+            ->action(fn (array $data, ListOrders $livewire, TripExcelExportService $exportService): ?StreamedResponse => $livewire->exportExcel($exportService, $data));
     }
 }
