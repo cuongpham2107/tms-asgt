@@ -31,8 +31,8 @@ Route::middleware(['web', 'auth'])->group(function () {
         ->name('trips.photos.download-zip');
 });
 
-// Tải file Excel xuất ở nền (URL có chữ ký + thời hạn 24h + kiểm tra đúng người yêu cầu)
-Route::middleware(['web', 'auth', 'signed'])->group(function () {
+// Tải file Excel xuất ở nền (chữ ký số có hạn 24h + kiểm tra đúng người yêu cầu trong controller)
+Route::middleware(['web', 'auth'])->group(function () {
     Route::get('/exports/trip-excel/{exportId}', TripExcelExportDownloadController::class)
         ->whereUuid('exportId')
         ->name('exports.trip-excel.download');

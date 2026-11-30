@@ -42,6 +42,12 @@ class TripExcelExportService
     /** @var array<int, string> */
     private const ALLOWED_SUMMARY_WAREHOUSES = ['ACSV', 'ALSC', 'NCTS'];
 
+    public const string SHEET_SUMMARY = 'Bảng tổng hợp chuyến phục vụ';
+
+    public const string SHEET_EXTERNAL = 'Bảng dữ liệu hàng ngoài';
+
+    public const string SHEET_EMPTY = 'Xe không hàng';
+
     /** @var list<string> */
     public const TRIP_EAGER_RELATIONS = [
         'vehicle',
@@ -130,10 +136,16 @@ class TripExcelExportService
      * @param  Collection<int, array<string, mixed>>  $rows
      * @param  Collection<int, Trip>|null  $trips
      * @param  Collection<int, array<string, mixed>>|null  $externalRows
+     * @param  Collection<int, array<string, mixed>>|null  $emptyRows
      */
-    public function exportFromRows(Collection $rows, ?Collection $trips = null, ?string $filename = null, ?Collection $externalRows = null): StreamedResponse
-    {
-        $spreadsheet = $this->buildSpreadsheetFromRows($rows, $trips, $externalRows);
+    public function exportFromRows(
+        Collection $rows,
+        ?Collection $trips = null,
+        ?string $filename = null,
+        ?Collection $externalRows = null,
+        ?Collection $emptyRows = null,
+    ): StreamedResponse {
+        $spreadsheet = $this->buildSpreadsheetFromRows($rows, $trips, $externalRows, $emptyRows);
 
         $defaultFilename = 'Tong-hop-chuyen-phuc-vu-'.now()->format('Ymd-His').'.xlsx';
         $finalFilename = $filename ?: $defaultFilename;
@@ -151,10 +163,17 @@ class TripExcelExportService
      * @param  Collection<int, array<string, mixed>>  $rows
      * @param  Collection<int, Trip>|null  $trips
      * @param  Collection<int, array<string, mixed>>|null  $externalRows
+     * @param  Collection<int, array<string, mixed>>|null  $emptyRows
      */
-    public function buildSpreadsheetFromRows(Collection $rows, ?Collection $trips = null, ?Collection $externalRows = null): Spreadsheet
-    {
-        $needsRefresh = $trips !== null && $rows->contains(function (array $row): bool {
+    public function buildSpreadsheetFromRows(
+        Collection $rows,
+        ?Collection $trips = null,
+        ?Collection $externalRows = null,
+        ?Collection $emptyRows = null,
+    ): Spreadsheet {
+        $resolvedEmptyRows = $emptyRows ?? collect();
+
+        $rowNeedsRefresh = static function (array $row): bool {
             if (! array_key_exists('driver_km_splits', $row) || ! array_key_exists('swap_gap_minutes', $row) || ! array_key_exists('waiting_detail', $row)) {
                 return true;
             }
@@ -164,12 +183,15 @@ class TripExcelExportService
             return is_array($splits)
                 && count($splits) >= 2
                 && (! array_key_exists('waiting_detail', $splits[0]) || ! array_key_exists('started_at', $splits[0]));
-        });
+        };
+
+        $needsRefresh = $trips !== null && ($rows->contains($rowNeedsRefresh) || $resolvedEmptyRows->contains($rowNeedsRefresh));
 
         if ($needsRefresh) {
             $freshByKey = $this->getTripSummaryRows($trips)
                 ->keyBy(fn (array $r): string => ($r['trip_id'] ?? '').':'.($r['order_id'] ?? ''));
-            $rows = $rows->map(function (array $row) use ($freshByKey): array {
+
+            $mergeFresh = static function (array $row) use ($freshByKey): array {
                 $key = ($row['trip_id'] ?? '').':'.($row['order_id'] ?? '');
                 $fresh = $freshByKey->get($key);
                 if ($fresh !== null) {
@@ -179,19 +201,22 @@ class TripExcelExportService
                 }
 
                 return $row;
-            });
+            };
+
+            $rows = $rows->map($mergeFresh);
+            $resolvedEmptyRows = $resolvedEmptyRows->map($mergeFresh);
         }
 
         $spreadsheet = new Spreadsheet;
 
         // Sheet 1: Bảng tổng hợp chuyến phục vụ
         $sheet1 = $spreadsheet->getActiveSheet();
-        $sheet1->setTitle('Bảng tổng hợp chuyến phục vụ');
+        $sheet1->setTitle(self::SHEET_SUMMARY);
         $this->buildTripSummarySheetFromRows($sheet1, $rows);
 
         // Sheet 2: Bảng dữ liệu hàng ngoài (chỉ chứa các đơn tương ứng với các dòng hiển thị)
         $sheet2 = $spreadsheet->createSheet();
-        $sheet2->setTitle('Bảng dữ liệu hàng ngoài');
+        $sheet2->setTitle(self::SHEET_EXTERNAL);
         if ($trips) {
             $orderIds = ($externalRows ?? $rows)->pluck('order_id')->filter()->unique()->toArray();
             $filteredTrips = $trips->map(function (Trip $trip) use ($orderIds): Trip {
@@ -207,31 +232,49 @@ class TripExcelExportService
             $this->buildExternalCargoSheet($sheet2, collect());
         }
 
+        // Sheet 3: Xe không hàng
+        $sheet3 = $spreadsheet->createSheet();
+        $sheet3->setTitle(self::SHEET_EMPTY);
+        $this->buildTripSummarySheetFromRows($sheet3, $resolvedEmptyRows, isEmptySheet: true);
+
         $spreadsheet->setActiveSheetIndex(0);
 
         return $spreadsheet;
     }
 
     /**
-     * Dựng Workbook 2 sheet từ danh sách dòng tổng hợp đã tính sẵn (dùng cho batch export ở nền).
+     * Dựng Workbook 3 sheet từ danh sách dòng tổng hợp đã tính sẵn (dùng cho batch export ở nền).
      *
      * @param  Collection<int, array<string, mixed>>  $rows
      * @param  Collection<int, Order>  $externalOrders
+     * @param  Collection<int, array<string, mixed>>|null  $emptyRows
      */
     public function buildSpreadsheetFromPreparedRows(
         Collection $rows,
         Collection $externalOrders,
         bool $includeStatusColumn = false,
+        ?Collection $emptyRows = null,
     ): Spreadsheet {
+        if ($emptyRows === null) {
+            [$summaryRows, $resolvedEmptyRows] = $this->partitionCargoAndEmptyRows($rows);
+        } else {
+            $summaryRows = $rows;
+            $resolvedEmptyRows = $emptyRows;
+        }
+
         $spreadsheet = new Spreadsheet;
 
         $sheet1 = $spreadsheet->getActiveSheet();
-        $sheet1->setTitle('Bảng tổng hợp chuyến phục vụ');
-        $this->buildTripSummarySheetFromRows($sheet1, $rows, $includeStatusColumn);
+        $sheet1->setTitle(self::SHEET_SUMMARY);
+        $this->buildTripSummarySheetFromRows($sheet1, $summaryRows, $includeStatusColumn);
 
         $sheet2 = $spreadsheet->createSheet();
-        $sheet2->setTitle('Bảng dữ liệu hàng ngoài');
+        $sheet2->setTitle(self::SHEET_EXTERNAL);
         $this->buildExternalCargoSheetFromOrders($sheet2, $externalOrders);
+
+        $sheet3 = $spreadsheet->createSheet();
+        $sheet3->setTitle(self::SHEET_EMPTY);
+        $this->buildTripSummarySheetFromRows($sheet3, $resolvedEmptyRows, $includeStatusColumn, isEmptySheet: true);
 
         $spreadsheet->setActiveSheetIndex(0);
 
@@ -333,22 +376,45 @@ class TripExcelExportService
                 ->get();
         }
 
+        $allRows = $this->getTripSummaryRows($trips);
+        [$cargoRows, $emptyRows] = $this->partitionCargoAndEmptyRows($allRows);
+
         $spreadsheet = new Spreadsheet;
 
-        // Sheet 1: Bảng tổng hợp chuyến phục vụ
+        // Sheet 1: Bảng tổng hợp chuyến phục vụ (chuyến có hàng: HHHK + Hàng ngoài)
         $sheet1 = $spreadsheet->getActiveSheet();
-        $sheet1->setTitle('Bảng tổng hợp chuyến phục vụ');
-        $this->buildTripSummarySheet($sheet1, $trips, $includeStatusColumn);
+        $sheet1->setTitle(self::SHEET_SUMMARY);
+        $this->buildTripSummarySheetFromRows($sheet1, $cargoRows, $includeStatusColumn);
 
         // Sheet 2: Bảng dữ liệu hàng ngoài
         $sheet2 = $spreadsheet->createSheet();
-        $sheet2->setTitle('Bảng dữ liệu hàng ngoài');
+        $sheet2->setTitle(self::SHEET_EXTERNAL);
         $this->buildExternalCargoSheet($sheet2, $trips);
+
+        // Sheet 3: Xe không hàng
+        $sheet3 = $spreadsheet->createSheet();
+        $sheet3->setTitle(self::SHEET_EMPTY);
+        $this->buildTripSummarySheetFromRows($sheet3, $emptyRows, $includeStatusColumn, isEmptySheet: true);
 
         // Trở về sheet 1 làm active sheet mặc định
         $spreadsheet->setActiveSheetIndex(0);
 
         return $spreadsheet;
+    }
+
+    /**
+     * Tách danh sách dòng thành 2 nhóm: chuyến có hàng (Sheet 1) và xe không hàng (Sheet 3).
+     *
+     * @param  Collection<int, array<string, mixed>>  $rows
+     * @return array{0: Collection<int, array<string, mixed>>, 1: Collection<int, array<string, mixed>>}
+     */
+    private function partitionCargoAndEmptyRows(Collection $rows): array
+    {
+        [$emptyRows, $cargoRows] = $rows->partition(
+            static fn (array $row): bool => ($row['service_type'] ?? '') === 'Xe không hàng',
+        );
+
+        return [$cargoRows->values(), $emptyRows->values()];
     }
 
     /**
@@ -363,8 +429,12 @@ class TripExcelExportService
     /**
      * @param  Collection<int, array<string, mixed>>  $rows
      */
-    public function buildTripSummarySheetFromRows(Worksheet $sheet, Collection $rows, bool $includeStatusColumn = false): void
-    {
+    public function buildTripSummarySheetFromRows(
+        Worksheet $sheet,
+        Collection $rows,
+        bool $includeStatusColumn = false,
+        bool $isEmptySheet = false,
+    ): void {
         $maxSwapDrivers = max(
             1,
             (int) $rows->map(fn (array $row): int => max(0, count($row['driver_km_splits'] ?? []) - 1))->max(),
@@ -374,7 +444,10 @@ class TripExcelExportService
 
         // 1. Tiêu đề lớn
         $sheet->mergeCells("A1:{$lastCol}2");
-        $sheet->setCellValue('A1', 'BẢNG THỐNG KÊ TỔNG HỢP CÁC CHUYẾN ĐÃ PHỤC VỤ');
+        $sheet->setCellValue(
+            'A1',
+            $isEmptySheet ? 'BẢNG THỐNG KÊ CHUYẾN XE KHÔNG HÀNG' : 'BẢNG THỐNG KÊ TỔNG HỢP CÁC CHUYẾN ĐÃ PHỤC VỤ',
+        );
         $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(14)->setColor(new Color('1E3A8A'));
         $sheet->getStyle('A1')->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER)->setVertical(Alignment::VERTICAL_CENTER);
         $sheet->getStyle("A1:{$lastCol}2")->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('DBEAFE');
@@ -382,7 +455,7 @@ class TripExcelExportService
         // 2. Dòng Headers (Dòng 4)
         $headers = [
             'A4' => 'Loại hình phục vụ',
-            'B4' => 'Mã đơn hàng',
+            'B4' => $isEmptySheet ? 'Mã chuyến' : 'Mã đơn hàng',
             'C4' => 'Ngày',
             'D4' => 'BSX',
             'E4' => 'Hành trình',
@@ -396,7 +469,7 @@ class TripExcelExportService
             'M4' => 'Thời gian của chuyến tính đến thời gian chờ hạ hàng 22:00 (phút)',
             'N4' => 'Thời gian cho 1 chuyến hàng (phút)',
             'O4' => 'Khách hàng',
-            'P4' => 'Kho đóng trả hàng',
+            'P4' => $isEmptySheet ? 'Kho đến' : 'Kho đóng trả hàng',
             'Q4' => 'Quản lý xe (xe công ty or xe thuê)',
             'R4' => 'Loại xe',
             'S4' => 'Ghi chú',

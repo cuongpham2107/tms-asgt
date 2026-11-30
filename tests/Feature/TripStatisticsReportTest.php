@@ -489,7 +489,7 @@ test('trip statistics report exportExcel includes both HHHK and external cargo r
         'completed_at' => Carbon::parse('2026-04-20 14:00:00'),
     ]);
 
-    // 1. Đang ở tab HHHK: Sheet 1 phải có cả HHHK và Hàng ngoài (sắp xếp theo loại hình phục vụ: HHHK trước, Hàng ngoài sau; không có Xe không hàng), Sheet 2 vẫn có Hàng ngoài
+    // 1. Đang ở tab HHHK: Sheet 1 gồm HHHK + Hàng ngoài, Sheet 2 gồm Hàng ngoài, Sheet 3 gồm Xe không hàng
     $hhhkTab = Livewire::test(TripStatisticsReport::class, [
         'startDate' => '2026-04-01',
         'endDate' => '2026-04-30',
@@ -497,14 +497,19 @@ test('trip statistics report exportExcel includes both HHHK and external cargo r
     ]);
     $spreadsheetHhhk = $loadExportedSpreadsheet($hhhkTab->instance()->exportExcel());
 
-    expect($spreadsheetHhhk->getSheet(0)->getCell('A5')->getValue())->toBe('HHHK')
+    expect($spreadsheetHhhk->getSheetCount())->toBe(3)
+        ->and($spreadsheetHhhk->getSheet(0)->getCell('A5')->getValue())->toBe('HHHK')
         ->and($spreadsheetHhhk->getSheet(0)->getCell('B5')->getValue())->toBe('ORD-BOTH-HHHK')
         ->and($spreadsheetHhhk->getSheet(0)->getCell('A6')->getValue())->toBe('Hàng ngoài')
         ->and($spreadsheetHhhk->getSheet(0)->getCell('B6')->getValue())->toBe('ORD-BOTH-EXT')
         ->and($spreadsheetHhhk->getSheet(0)->getCell('B7')->getValue())->toBeNull()
-        ->and($spreadsheetHhhk->getSheet(1)->getCell('B3')->getValue())->toBe('ORD-BOTH-EXT');
+        ->and($spreadsheetHhhk->getSheet(1)->getCell('B3')->getValue())->toBe('ORD-BOTH-EXT')
+        ->and($spreadsheetHhhk->getSheet(2)->getTitle())->toBe('Xe không hàng')
+        ->and($spreadsheetHhhk->getSheet(2)->getCell('A5')->getValue())->toBe('Xe không hàng')
+        ->and($spreadsheetHhhk->getSheet(2)->getCell('B5')->getValue())->toBe('TRIP-BOTH-EMPTY')
+        ->and($spreadsheetHhhk->getSheet(2)->getCell('B6')->getValue())->toBeNull();
 
-    // 2. Đang ở tab Hàng ngoài: Sheet 1 cũng phải có cả HHHK và Hàng ngoài theo đúng thứ tự loại hình phục vụ
+    // 2. Đang ở tab Hàng ngoài: xuất đủ 3 sheet giống hệt tab HHHK
     $extTab = Livewire::test(TripStatisticsReport::class, [
         'startDate' => '2026-04-01',
         'endDate' => '2026-04-30',
@@ -512,14 +517,16 @@ test('trip statistics report exportExcel includes both HHHK and external cargo r
     ]);
     $spreadsheetExt = $loadExportedSpreadsheet($extTab->instance()->exportExcel());
 
-    expect($spreadsheetExt->getSheet(0)->getCell('A5')->getValue())->toBe('HHHK')
+    expect($spreadsheetExt->getSheetCount())->toBe(3)
+        ->and($spreadsheetExt->getSheet(0)->getCell('A5')->getValue())->toBe('HHHK')
         ->and($spreadsheetExt->getSheet(0)->getCell('B5')->getValue())->toBe('ORD-BOTH-HHHK')
         ->and($spreadsheetExt->getSheet(0)->getCell('A6')->getValue())->toBe('Hàng ngoài')
         ->and($spreadsheetExt->getSheet(0)->getCell('B6')->getValue())->toBe('ORD-BOTH-EXT')
         ->and($spreadsheetExt->getSheet(0)->getCell('B7')->getValue())->toBeNull()
-        ->and($spreadsheetExt->getSheet(1)->getCell('B3')->getValue())->toBe('ORD-BOTH-EXT');
+        ->and($spreadsheetExt->getSheet(1)->getCell('B3')->getValue())->toBe('ORD-BOTH-EXT')
+        ->and($spreadsheetExt->getSheet(2)->getCell('B5')->getValue())->toBe('TRIP-BOTH-EMPTY');
 
-    // 3. Lọc theo filter bên phải (customerId): cả Sheet 1 và Sheet 2 chỉ giữ đơn của khách được chọn
+    // 3. Lọc theo filter bên phải (customerId): Sheet 1 và Sheet 2 chỉ giữ đơn của khách được chọn, Sheet 3 trống
     $filteredTab = Livewire::test(TripStatisticsReport::class, [
         'startDate' => '2026-04-01',
         'endDate' => '2026-04-30',
@@ -530,9 +537,10 @@ test('trip statistics report exportExcel includes both HHHK and external cargo r
 
     expect($spreadsheetFiltered->getSheet(0)->getCell('B5')->getValue())->toBe('ORD-BOTH-EXT')
         ->and($spreadsheetFiltered->getSheet(0)->getCell('B6')->getValue())->toBeNull()
-        ->and($spreadsheetFiltered->getSheet(1)->getCell('B3')->getValue())->toBe('ORD-BOTH-EXT');
+        ->and($spreadsheetFiltered->getSheet(1)->getCell('B3')->getValue())->toBe('ORD-BOTH-EXT')
+        ->and($spreadsheetFiltered->getSheet(2)->getCell('B5')->getValue())->toBeNull();
 
-    // 4. Đang ở tab Xe không hàng: Sheet 1 xuất Xe không hàng, Sheet 2 vẫn xuất Hàng ngoài theo bộ lọc bên phải
+    // 4. Đang ở tab Xe không hàng: vẫn xuất đủ 3 sheet (Sheet 1 hàng, Sheet 2 hàng ngoài, Sheet 3 Xe không hàng) đỡ phải tải 2 lần
     $emptyTab = Livewire::test(TripStatisticsReport::class, [
         'startDate' => '2026-04-01',
         'endDate' => '2026-04-30',
@@ -540,10 +548,15 @@ test('trip statistics report exportExcel includes both HHHK and external cargo r
     ]);
     $spreadsheetEmpty = $loadExportedSpreadsheet($emptyTab->instance()->exportExcel());
 
-    expect($spreadsheetEmpty->getSheet(0)->getCell('A5')->getValue())->toBe('Xe không hàng')
-        ->and($spreadsheetEmpty->getSheet(0)->getCell('B5')->getValue())->toBe('TRIP-BOTH-EMPTY')
-        ->and($spreadsheetEmpty->getSheet(0)->getCell('B6')->getValue())->toBeNull()
-        ->and($spreadsheetEmpty->getSheet(1)->getCell('B3')->getValue())->toBe('ORD-BOTH-EXT');
+    expect($spreadsheetEmpty->getSheetCount())->toBe(3)
+        ->and($spreadsheetEmpty->getSheet(0)->getCell('A5')->getValue())->toBe('HHHK')
+        ->and($spreadsheetEmpty->getSheet(0)->getCell('B5')->getValue())->toBe('ORD-BOTH-HHHK')
+        ->and($spreadsheetEmpty->getSheet(0)->getCell('A6')->getValue())->toBe('Hàng ngoài')
+        ->and($spreadsheetEmpty->getSheet(0)->getCell('B6')->getValue())->toBe('ORD-BOTH-EXT')
+        ->and($spreadsheetEmpty->getSheet(1)->getCell('B3')->getValue())->toBe('ORD-BOTH-EXT')
+        ->and($spreadsheetEmpty->getSheet(2)->getCell('A5')->getValue())->toBe('Xe không hàng')
+        ->and($spreadsheetEmpty->getSheet(2)->getCell('B5')->getValue())->toBe('TRIP-BOTH-EMPTY')
+        ->and($spreadsheetEmpty->getSheet(2)->getCell('B6')->getValue())->toBeNull();
 });
 
 test('trip statistics report date preset buttons update dates and active state correctly', function () {
@@ -2250,15 +2263,19 @@ test('trip excel export includes trip status column when includeStatusColumn is 
 
     $trips = collect([$completedTrip, $cancelledTrip, $inProgressTrip]);
 
-    $withStatus = app(TripExcelExportService::class)->buildSpreadsheet($trips, includeStatusColumn: true)->getSheet(0);
-    expect($withStatus->getCell('AM4')->getValue())->toBe('Trạng thái chuyến')
-        ->and($withStatus->getCell('AM5')->getValue())->toBe('Hoàn thành')
-        ->and($withStatus->getCell('AM6')->getValue())->toBe('Đã huỷ')
-        ->and($withStatus->getCell('AM7')->getValue())->toBe('Chưa hoàn thành (Đi giao hàng)');
+    $withStatusBook = app(TripExcelExportService::class)->buildSpreadsheet($trips, includeStatusColumn: true);
+    $withStatusSummary = $withStatusBook->getSheet(0);
+    $withStatusEmpty = $withStatusBook->getSheet(2);
+    expect($withStatusSummary->getCell('AM4')->getValue())->toBe('Trạng thái chuyến')
+        ->and($withStatusEmpty->getCell('AM4')->getValue())->toBe('Trạng thái chuyến')
+        ->and($withStatusEmpty->getCell('AM5')->getValue())->toBe('Hoàn thành')
+        ->and($withStatusEmpty->getCell('AM6')->getValue())->toBe('Đã huỷ')
+        ->and($withStatusEmpty->getCell('AM7')->getValue())->toBe('Chưa hoàn thành (Đi giao hàng)');
 
     // Mặc định (Bảng kê) không có cột Trạng thái chuyến
-    $withoutStatus = app(TripExcelExportService::class)->buildSpreadsheet($trips)->getSheet(0);
-    expect($withoutStatus->getCell('AM4')->getValue())->toBeNull();
+    $withoutStatusBook = app(TripExcelExportService::class)->buildSpreadsheet($trips);
+    expect($withoutStatusBook->getSheet(0)->getCell('AM4')->getValue())->toBeNull()
+        ->and($withoutStatusBook->getSheet(2)->getCell('AM4')->getValue())->toBeNull();
 });
 
 test('switching date presets reuses the shared rows cache instead of clearing it', function () {

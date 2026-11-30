@@ -92,13 +92,14 @@ beforeEach(function () {
     $this->actingAs($this->driver);
 });
 
-test('it builds spreadsheet with 2 sheets and correct sheet titles', function () {
+test('it builds spreadsheet with 3 sheets and correct sheet titles', function () {
     $service = new TripExcelExportService;
     $spreadsheet = $service->buildSpreadsheet(collect());
 
-    expect($spreadsheet->getSheetCount())->toBe(2);
+    expect($spreadsheet->getSheetCount())->toBe(3);
     expect($spreadsheet->getSheet(0)->getTitle())->toBe('Bảng tổng hợp chuyến phục vụ');
     expect($spreadsheet->getSheet(1)->getTitle())->toBe('Bảng dữ liệu hàng ngoài');
+    expect($spreadsheet->getSheet(2)->getTitle())->toBe('Xe không hàng');
 });
 
 test('it exports trip summary sheet with hhhk order details and journey', function () {

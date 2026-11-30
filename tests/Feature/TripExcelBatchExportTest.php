@@ -165,14 +165,24 @@ test('shouldQueue respects hybrid sync threshold', function () {
         ->and($service->shouldQueue(3))->toBeTrue();
 });
 
-test('dispatchForTrips splits into chunked batch jobs, builds identical 2-sheet xlsx, cleans tmp, and notifies user', function () {
+test('dispatchForTrips splits into chunked batch jobs, builds identical 3-sheet xlsx including empty runs, cleans tmp, and notifies user', function () {
     config()->set('app.excel_export_chunk_size', 2);
 
     $trip1 = createBatchExportTrip($this, 'ASG-B01', OrderType::Hhhk, 0);
     $trip2 = createBatchExportTrip($this, 'EXT-B02', OrderType::External, 30);
     $trip3 = createBatchExportTrip($this, 'ASG-B03', OrderType::Hhhk, 60);
+    $emptyTrip = Trip::create([
+        'trip_code' => 'CD-EMPTY-B04',
+        'vehicle_id' => $this->vehicle->id,
+        'driver_id' => $this->driver->id,
+        'status' => TripStatus::Completed,
+        'started_at' => Carbon::parse('2026-11-30 11:00:00'),
+        'completed_at' => Carbon::parse('2026-11-30 11:45:00'),
+        'total_km' => 15,
+        'total_km_empty' => 15,
+    ]);
 
-    $tripIds = [$trip1->id, $trip2->id, $trip3->id];
+    $tripIds = [$trip1->id, $trip2->id, $trip3->id, $emptyTrip->id];
 
     // Verify chunk count with Bus::fake first
     Bus::fake();
@@ -203,15 +213,16 @@ test('dispatchForTrips splits into chunked batch jobs, builds identical 2-sheet 
     // Compare generated workbook sheets against synchronous buildSpreadsheet
     $asyncSpreadsheet = IOFactory::load($disk->path($xlsxPath));
     $syncSpreadsheet = app(TripExcelExportService::class)->buildSpreadsheet(
-        Trip::query()->whereIn('id', $tripIds)->orderByRaw('CASE id WHEN '.$trip1->id.' THEN 0 WHEN '.$trip2->id.' THEN 1 ELSE 2 END'),
+        Trip::query()->whereIn('id', $tripIds)->orderByRaw('CASE id WHEN '.$trip1->id.' THEN 0 WHEN '.$trip2->id.' THEN 1 WHEN '.$trip3->id.' THEN 2 ELSE 3 END'),
         includeStatusColumn: true,
     );
 
-    expect($asyncSpreadsheet->getSheetCount())->toBe(2)
+    expect($asyncSpreadsheet->getSheetCount())->toBe(3)
         ->and($asyncSpreadsheet->getSheet(0)->getTitle())->toBe('Bảng tổng hợp chuyến phục vụ')
-        ->and($asyncSpreadsheet->getSheet(1)->getTitle())->toBe('Bảng dữ liệu hàng ngoài');
+        ->and($asyncSpreadsheet->getSheet(1)->getTitle())->toBe('Bảng dữ liệu hàng ngoài')
+        ->and($asyncSpreadsheet->getSheet(2)->getTitle())->toBe('Xe không hàng');
 
-    // Sheet 1 rows (rows 5..7) must match codes and durations
+    // Sheet 1 rows (rows 5..7) must match cargo codes and durations (no empty run on Sheet 1)
     for ($row = 5; $row <= 7; $row++) {
         expect($asyncSpreadsheet->getSheet(0)->getCell("B{$row}")->getValue())
             ->toBe($syncSpreadsheet->getSheet(0)->getCell("B{$row}")->getValue())
@@ -220,9 +231,15 @@ test('dispatchForTrips splits into chunked batch jobs, builds identical 2-sheet 
             ->and($asyncSpreadsheet->getSheet(0)->getCell("L{$row}")->getValue())
             ->toBe($syncSpreadsheet->getSheet(0)->getCell("L{$row}")->getValue());
     }
+    expect($asyncSpreadsheet->getSheet(0)->getCell('B8')->getValue())->toBeNull();
 
     // Sheet 2 must contain external order EXT-B02
     expect($asyncSpreadsheet->getSheet(1)->getCell('B3')->getValue())->toBe('EXT-B02');
+
+    // Sheet 3 must contain empty run CD-EMPTY-B04
+    expect($asyncSpreadsheet->getSheet(2)->getCell('A5')->getValue())->toBe('Xe không hàng')
+        ->and($asyncSpreadsheet->getSheet(2)->getCell('B5')->getValue())->toBe('CD-EMPTY-B04')
+        ->and($asyncSpreadsheet->getSheet(2)->getCell('B6')->getValue())->toBeNull();
 
     // User received a Database Notification with a signed download link
     $notification = DatabaseNotification::query()
@@ -275,12 +292,13 @@ test('download route enforces auth, signature, ownership, and 404 for missing ex
         'exports.trip-excel.download',
         now()->addHours(TripExcelBatchExportService::EXPORT_TTL_HOURS),
         ['exportId' => $exportId],
+        absolute: false,
     );
 
     // Guest is redirected to login
     $this->get($signedUrl)->assertStatus(302);
 
-    // Owner gets 200 xlsx download
+    // Owner gets 200 xlsx download (relative signed URL)
     $response = $this->actingAs($this->requester)->get($signedUrl);
     $response->assertOk();
     expect($response->headers->get('content-disposition'))->toContain('download-test.xlsx');
@@ -291,11 +309,21 @@ test('download route enforces auth, signature, ownership, and 404 for missing ex
     // Tampered signature gets 403
     $this->actingAs($this->requester)->get($signedUrl.'tampered')->assertForbidden();
 
+    // Expired signature gets 403
+    $expiredUrl = URL::temporarySignedRoute(
+        'exports.trip-excel.download',
+        now()->subMinute(),
+        ['exportId' => $exportId],
+        absolute: false,
+    );
+    $this->actingAs($this->requester)->get($expiredUrl)->assertForbidden();
+
     // Non-existent export UUID with valid signature gets 404
     $missingUrl = URL::temporarySignedRoute(
         'exports.trip-excel.download',
         now()->addHour(),
         ['exportId' => '00000000-0000-4000-8000-000000000000'],
+        absolute: false,
     );
     $this->actingAs($this->requester)->get($missingUrl)->assertNotFound();
 });

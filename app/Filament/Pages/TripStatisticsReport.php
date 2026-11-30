@@ -2534,22 +2534,20 @@ class TripStatisticsReport extends Page
             ])
             ->values();
 
-        if ($this->activeTab === 'empty') {
-            $summaryRows = $this->getAllRows();
-            $tabSuffix = 'Xe-khong-hang';
-        } else {
-            $summaryRows = $cargoRows;
-            $tabSuffix = 'Tong-hop';
-        }
+        $emptyRows = $baseRows
+            ->filter(fn (array $row): bool => ($row['service_type'] ?? '') === 'Xe không hàng')
+            ->values();
 
-        $filename = "Bao-cao-thong-ke-{$tabSuffix}-".now()->format('Ymd-His').'.xlsx';
+        $filename = 'Bao-cao-thong-ke-Tong-hop-'.now()->format('Ymd-His').'.xlsx';
 
         /** @var TripExcelBatchExportService $batchExportService */
         $batchExportService = app(TripExcelBatchExportService::class);
         $user = auth()->user();
+        $totalRowCount = $cargoRows->count() + $emptyRows->count();
 
-        if ($user instanceof User && $batchExportService->shouldQueue($summaryRows->count())) {
-            $rowRefs = $summaryRows
+        if ($user instanceof User && $batchExportService->shouldQueue($totalRowCount)) {
+            $rowRefs = $cargoRows
+                ->concat($emptyRows)
                 ->map(static fn (array $row): array => [
                     'trip_id' => isset($row['trip_id']) ? (int) $row['trip_id'] : null,
                     'order_id' => isset($row['order_id']) ? (int) $row['order_id'] : null,
@@ -2576,6 +2574,6 @@ class TripStatisticsReport extends Page
         /** @var TripExcelExportService $exportService */
         $exportService = app(TripExcelExportService::class);
 
-        return $exportService->exportFromRows($summaryRows, $trips, $filename, $cargoRows);
+        return $exportService->exportFromRows($cargoRows, $trips, $filename, $cargoRows, $emptyRows);
     }
 }

@@ -179,6 +179,7 @@ class FinalizeTripExcelExportJob implements ShouldQueue
             'exports.trip-excel.download',
             now()->addHours(TripExcelBatchExportService::EXPORT_TTL_HOURS),
             ['exportId' => $this->exportId],
+            absolute: false,
         );
 
         $notification = Notification::make()
