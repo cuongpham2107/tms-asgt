@@ -209,7 +209,12 @@ class DriverMonthlyKmReportService
                 'endLocation.area',
             ])
             ->where('status', TripStatus::Completed)
-            ->when($driverId !== null, fn (Builder $q): Builder => $q->where('driver_id', $driverId))
+            ->when($driverId !== null, fn (Builder $q): Builder => $q->where(function (Builder $sub) use ($driverId): void {
+                $sub->where('driver_id', $driverId)
+                    ->orWhereHas('driverSwaps', fn (Builder $swapQuery): Builder => $swapQuery
+                        ->where('from_driver_id', $driverId)
+                        ->orWhere('to_driver_id', $driverId));
+            }))
             ->tap(fn (Builder $q): Builder => self::applyCompletionWindow($q, $from, $to))
             ->orderByRaw('COALESCE(completed_at, started_at, created_at) asc')
             ->get();
@@ -219,7 +224,7 @@ class DriverMonthlyKmReportService
         $tripsById = $trips->keyBy('id');
         $stopsByVehicle = $this->extractVehicleStops($trips, $from, $to);
 
-        return app(TripExcelExportService::class)->getTripSummaryRows($trips, withDriverSplits: false)
+        return app(TripExcelExportService::class)->getTripSummaryRows($trips, withDriverSplits: true)
             ->map(function (array $row) use ($tripsById, $stopsByVehicle): array {
                 $trip = $tripsById[$row['trip_id']];
                 $cpStarted = null;

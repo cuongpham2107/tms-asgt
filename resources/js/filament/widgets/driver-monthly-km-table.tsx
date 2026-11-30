@@ -32,14 +32,28 @@ interface Trip {
     kmEmpty: number
 }
 
+interface DriverWaitSplit {
+    id: number
+    name: string
+    minutes: number
+    detail?: string
+    startedAt: string | null
+    endedAt: string | null
+}
+
 interface StatementRow {
     key: string
     tripId: number
     driverId: number | null
+    driverIds: number[]
     driver: string
     operatingTime: string
     sentAt: string | null
     serviceTime: string
+    waitingTime: string
+    waitingDetail?: string
+    swapGapMinutes: number
+    driverWaits: DriverWaitSplit[]
     date: string | null
     code: string
     type: string
@@ -93,7 +107,7 @@ type Tab = 'summary' | 'statement' | 'evaluation'
 const NAVY: CSSProperties = { backgroundColor: 'rgb(30 58 95)' }
 const PER_PAGE_OPTIONS = [25, 50, 100]
 const WEEKDAYS = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7']
-const STATEMENT_HEADERS = ['STT', 'Ngày', 'Mã đơn / chuyến', 'Loại', 'BSX', 'Lái xe', 'Tổng TG khai thác', 'Giờ gửi lệnh', 'Tổng TG phục vụ', 'Bắt đầu chuyến', 'Kết thúc chuyến', 'Hành trình', 'A: Đến đóng', 'B: Xe chạy', 'C: Đến trả', 'D: Hạ xong', 'TG đóng', 'TG chạy', 'TG hạ', 'Tổng TG', 'Khách hàng', 'Kho', 'Xe', 'Km CH', 'Km KH', 'PCS', 'GW', 'Loại hàng', 'Ghi chú']
+const STATEMENT_HEADERS = ['STT', 'Ngày', 'Mã đơn / chuyến', 'Loại', 'BSX', 'Lái xe', 'Tổng TG khai thác', 'Giờ gửi lệnh', 'Tổng TG phục vụ', 'Bắt đầu chuyến', 'Kết thúc chuyến', 'Hành trình', 'A: Đến đóng', 'B: Xe chạy', 'C: Đến trả', 'D: Hạ xong', 'TG đóng', 'TG chạy', 'TG hạ', 'Tổng TG', 'TG chờ (phút)', 'Khách hàng', 'Kho', 'Xe', 'Km CH', 'Km KH', 'PCS', 'GW', 'Loại hàng', 'Ghi chú']
 
 const km = (value: number): string => value.toFixed(1)
 const optional = (value: number, decimals = 1): string => (value > 0 ? value.toFixed(decimals) : '')
@@ -573,8 +587,9 @@ const Statement = ({ rows, loading, error, periodLabel, perPage, onPerPage, onOp
     return (
         <>
             <p className="text-xs text-gray-500 dark:text-gray-400">
-                <span className="font-semibold text-gray-700 dark:text-gray-200">Tổng TG khai thác (phút)</span> = Giao xong điểm cuối (D) − Bắt đầu chuyến ·{' '}
-                <span className="font-semibold text-gray-700 dark:text-gray-200">Tổng TG phục vụ (phút)</span> = Giao xong điểm cuối (D) − Giờ gửi lệnh.
+                <span className="font-semibold text-gray-700 dark:text-gray-200">Tổng TG khai thác (phút)</span> = Giao xong điểm cuối (D) − Bắt đầu chuyến (đã trừ khoảng trống giao ca khi đảo lái) ·{' '}
+                <span className="font-semibold text-gray-700 dark:text-gray-200">Tổng TG phục vụ (phút)</span> = Giao xong điểm cuối (D) − Giờ gửi lệnh ·{' '}
+                <span className="font-semibold text-gray-700 dark:text-gray-200">TG chờ (phút)</span> = TG đóng + TG hạ (tách riêng từng lái khi đảo lái).
             </p>
             <div className="overflow-hidden rounded-xl bg-white shadow-xs ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10">
                 <div className="border-b border-white/10 px-4 py-2.5 text-center text-sm font-bold uppercase tracking-wider text-white sm:text-base" style={NAVY}>
@@ -633,6 +648,34 @@ const Statement = ({ rows, loading, error, periodLabel, perPage, onPerPage, onOp
                                             {duration}
                                         </td>
                                     ))}
+                                    <td
+                                        className={`${td} text-center font-mono text-[11px] font-semibold text-amber-700 dark:text-amber-400`}
+                                        title={
+                                            row.driverWaits.length >= 2
+                                                ? [
+                                                      ...row.driverWaits.map(
+                                                          (w) => `${w.name}: ${w.minutes} phút${w.detail ? ` (${w.detail})` : ''}`,
+                                                      ),
+                                                      ...(row.swapGapMinutes > 0 ? [`Khoảng trống giao ca đã trừ: ${row.swapGapMinutes} phút`] : []),
+                                                  ].join('\n')
+                                                : row.waitingDetail || 'Thời gian chờ = TG đóng + TG hạ (phút)'
+                                        }
+                                    >
+                                        {row.driverWaits.length >= 2 ? (
+                                            <span className="inline-flex flex-wrap items-center justify-center gap-1">
+                                                {row.driverWaits.map((w, idx) => {
+                                                    const shortName = w.name.trim().split(/\s+/).slice(-1)[0] || w.name
+                                                    return (
+                                                        <span key={`${w.id}-${idx}`} className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-600/20 dark:bg-amber-400/10 dark:text-amber-300">
+                                                            {shortName}: {w.minutes}
+                                                        </span>
+                                                    )
+                                                })}
+                                            </span>
+                                        ) : (
+                                            row.waitingTime || '—'
+                                        )}
+                                    </td>
                                     <td className={td}>{row.customer}</td>
                                     <td className={td}>{row.warehouse}</td>
                                     <td className={td}>{row.vehicle}</td>
@@ -1174,7 +1217,7 @@ const DriverReport = ({ configuration, wire }: { configuration: Configuration; w
     const statementRows = useMemo(() => {
         const rows = statement.data ?? []
         if (driverId !== null) {
-            return rows.filter((row) => row.driverId === driverId)
+            return rows.filter((row) => row.driverId === driverId || (Array.isArray(row.driverIds) && row.driverIds.includes(driverId)))
         }
 
         return needle === '' ? rows : rows.filter((row) => normalize(row.driver).includes(needle))

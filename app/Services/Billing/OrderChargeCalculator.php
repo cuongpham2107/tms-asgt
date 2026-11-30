@@ -355,7 +355,7 @@ class OrderChargeCalculator
             $row = $order->trip_id === null ? [] : ($this->tripSummary
                 ->getTripSummaryRowsFromOrders(Order::query()->whereKey($order->id))
                 ->firstWhere('order_id', $order->id) ?? []);
-            $loadingMinutes = (int) ($row['time_loading'] ?? 0);
+            $loadingMinutes = (int) ($row['raw_time_loading'] ?? $row['time_loading'] ?? 0);
         }
 
         if (is_array($unloadingMinutes)) {
@@ -392,7 +392,7 @@ class OrderChargeCalculator
                 $row ??= $order->trip_id === null ? [] : ($this->tripSummary
                     ->getTripSummaryRowsFromOrders(Order::query()->whereKey($order->id))
                     ->firstWhere('order_id', $order->id) ?? []);
-                $unloadingMinutes = (int) ($row['time_unloading'] ?? 0);
+                $unloadingMinutes = (int) ($row['raw_time_unloading'] ?? $row['time_unloading'] ?? 0);
             }
             $unloadingLegs = [$unloadingMinutes];
             $billableUnloading = max(0, $unloadingMinutes - $freeUnloadingMinutes);

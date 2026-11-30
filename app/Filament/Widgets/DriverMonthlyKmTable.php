@@ -247,21 +247,46 @@ class DriverMonthlyKmTable extends Widget
                 $sentAt = (! $isEmptyRun && filled($row['sent_at'] ?? null))
                     ? Carbon::parse($row['sent_at'])
                     : null;
+                $swapGapMinutes = (int) ($row['swap_gap_minutes'] ?? 0);
                 $operatingMinutes = (! $isEmptyRun && $start && $delivery && $delivery->gte($start))
-                    ? (int) $start->diffInMinutes($delivery)
+                    ? max(0, (int) $start->diffInMinutes($delivery) - $swapGapMinutes)
                     : null;
                 $serviceMinutes = (! $isEmptyRun && $sentAt && $delivery && $delivery->gte($sentAt))
                     ? (int) $sentAt->diffInMinutes($delivery)
                     : null;
 
+                $splits = is_array($row['driver_km_splits'] ?? null) ? $row['driver_km_splits'] : [];
+                $hasSwap = count($splits) >= 2;
+                $driverDisplay = $hasSwap
+                    ? collect($splits)->pluck('driver_name')->filter()->implode(' → ')
+                    : (string) ($row['driver_name'] ?? '');
+                $driverIds = $hasSwap
+                    ? collect($splits)->pluck('driver_id')->filter()->map(fn ($id): int => (int) $id)->values()->all()
+                    : ($row['driver_id'] !== null ? [(int) $row['driver_id']] : []);
+                $driverWaits = $hasSwap
+                    ? collect($splits)->map(fn (array $split): array => [
+                        'id' => (int) ($split['driver_id'] ?? 0),
+                        'name' => (string) ($split['driver_name'] ?? ''),
+                        'minutes' => (int) ($split['waiting_minutes'] ?? 0),
+                        'detail' => (string) ($split['waiting_detail'] ?? ''),
+                        'startedAt' => $time($split['started_at'] ?? null),
+                        'endedAt' => $time($split['ended_at'] ?? null),
+                    ])->values()->all()
+                    : [];
+
                 return [
                     'key' => $row['trip_id'].'-'.($row['order_id'] ?? 'trip'),
                     'tripId' => $row['trip_id'],
                     'driverId' => $row['driver_id'],
-                    'driver' => $row['driver_name'],
+                    'driverIds' => $driverIds,
+                    'driver' => $driverDisplay,
                     'operatingTime' => $isEmptyRun ? '' : $duration($operatingMinutes),
                     'sentAt' => $isEmptyRun ? null : $time($sentAt),
                     'serviceTime' => $isEmptyRun ? '' : $duration($serviceMinutes),
+                    'waitingTime' => $isEmptyRun ? '' : $duration($row['waiting_minutes'] ?? null),
+                    'waitingDetail' => $isEmptyRun ? '' : (string) ($row['waiting_detail'] ?? ''),
+                    'swapGapMinutes' => $swapGapMinutes,
+                    'driverWaits' => $driverWaits,
                     'date' => filled($row['date']) ? Carbon::parse($row['date'])->format('d/m/Y') : null,
                     'code' => $row['code'],
                     'type' => $row['service_type'],

@@ -183,10 +183,11 @@ test('it exports trip summary sheet with hhhk order details and journey', functi
     expect($sheet1->getCell('Z5')->getValue())->toBe('Đặng Ngọc Lợi');
     expect((float) $sheet1->getCell('AA5')->getValue())->toBe(25.5);
     expect((float) $sheet1->getCell('AB5')->getValue())->toBe(5.0);
-    // Chuyến không đảo lái: các cột thời gian đảo lái để trống
-    expect($sheet1->getCell('AC5')->getValue())->toBe('');
-    expect($sheet1->getCell('AD5')->getValue())->toBe('');
-    expect($sheet1->getCell('AH5')->getValue())->toBe('');
+    // Chuyến không đảo lái: AC hiện TG chờ (60'), AD hiện chi tiết chờ, các cột đảo lái để trống
+    expect($sheet1->getCell('AC5')->getValue())->toBe(60);
+    expect($sheet1->getCell('AD5')->getValue())->toBe("Đóng 08:15–08:45 (30') + Hạ 09:15–09:45 (30')");
+    expect($sheet1->getCell('AE5')->getValue())->toBe('');
+    expect($sheet1->getCell('AK5')->getValue())->toBe('');
 });
 
 test('it exports external order with single point to sheet 2 section 1', function () {
