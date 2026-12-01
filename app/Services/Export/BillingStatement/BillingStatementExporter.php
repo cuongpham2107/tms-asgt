@@ -236,8 +236,8 @@ class BillingStatementExporter
     }
 
     /**
-     * Bố cục "mỗi điểm trả 1 dòng" (SAFO rớt điểm): cùng STT, dòng đầu đủ thông tin chuyến và tiền,
-     * các dòng sau chỉ có điểm trả, giờ đến/hạ hàng và thời gian chờ hạ của điểm đó.
+     * Bố cục "mỗi điểm trả 1 dòng" cho đơn nhiều điểm trả: cùng STT & ngày, dòng đầu đủ thông tin chuyến và tiền,
+     * các dòng sau hiện riêng từng điểm trả cùng giờ đến/hạ hàng, TG di chuyển từng chặng và TG chờ hạ của điểm đó.
      *
      * @param  array<string, mixed>  $values
      * @return list<array<string, mixed>>
@@ -250,12 +250,29 @@ class BillingStatementExporter
         }
 
         $checkpoints = $order->tripCheckpoints->isNotEmpty() ? $order->tripCheckpoints : ($order->trip?->checkpoints ?? collect());
+        $cursor = $values['time_departed'] instanceof Carbon ? $values['time_departed']->copy()->second(0) : null;
+        $rows = [];
 
-        return $points->map(function (OrderDeliveryPoint $point, int $index) use ($values, $checkpoints): array {
+        foreach ($points as $index => $point) {
             $pointCheckpoints = $checkpoints->where('delivery_point_id', $point->id);
-            $arrived = $this->carbon($pointCheckpoints->firstWhere('checkpoint_type', CheckpointType::ArrivedDelivery)?->occurred_at ?? $point->arrived_at);
-            $unloaded = $this->carbon($pointCheckpoints->where('checkpoint_type', CheckpointType::Completed)->last()?->occurred_at ?? $point->delivered_at);
-            $unloading = ($arrived && $unloaded) ? max(0, (int) $arrived->diffInMinutes($unloaded)) : null;
+            $arrived = $this->carbon($pointCheckpoints->firstWhere('checkpoint_type', CheckpointType::ArrivedDelivery)?->effectiveOccurredAt() ?? $point->arrived_at);
+            $unloaded = $this->carbon($pointCheckpoints->where('checkpoint_type', CheckpointType::Completed)->last()?->effectiveOccurredAt() ?? $point->delivered_at);
+            $arrivedMin = $arrived?->copy()->second(0);
+            $unloadedMin = $unloaded?->copy()->second(0);
+
+            $travel = ($cursor !== null && $arrivedMin !== null)
+                ? ($arrivedMin->gt($cursor) ? (int) $cursor->diffInMinutes($arrivedMin) : 0)
+                : null;
+            $unloading = ($arrivedMin !== null && $unloadedMin !== null)
+                ? ($unloadedMin->gt($arrivedMin) ? (int) $arrivedMin->diffInMinutes($unloadedMin) : 0)
+                : null;
+
+            if ($arrivedMin !== null && ($cursor === null || $arrivedMin->gt($cursor))) {
+                $cursor = $arrivedMin;
+            }
+            if ($unloadedMin !== null && ($cursor === null || $unloadedMin->gt($cursor))) {
+                $cursor = $unloadedMin;
+            }
 
             $pointValues = [
                 'stt' => $values['stt'],
@@ -268,12 +285,15 @@ class BillingStatementExporter
                 'time_arrived' => $arrived,
                 'time_unloaded' => $unloaded,
                 'unload_date' => $unloaded?->copy()->startOfDay(),
+                'duration_travel' => $travel,
                 'duration_unloading' => $unloading,
                 'wait_unloading' => $unloading === null ? null : max(0, $unloading - $values['_free_minutes']),
             ];
 
-            return $index === 0 ? [...$values, ...$pointValues] : $pointValues;
-        })->all();
+            $rows[] = $index === 0 ? [...$values, ...$pointValues] : $pointValues;
+        }
+
+        return $rows;
     }
 
     /**

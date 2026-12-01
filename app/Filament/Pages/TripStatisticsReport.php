@@ -2167,14 +2167,35 @@ class TripStatisticsReport extends Page
                         ->hiddenLabel()
                         ->columnSpanFull()
                         ->content(function (Get $get) use ($duration, $dp, $idx, $deliveryPoints): HtmlString {
-                            $prevTime = ($idx === 0)
-                                ? ($get('summary_departed_at') ? Carbon::parse($get('summary_departed_at')) : null)
-                                : ($get("delivery_points.{$deliveryPoints[$idx - 1]->id}.delivered_at") ? Carbon::parse($get("delivery_points.{$deliveryPoints[$idx - 1]->id}.delivered_at")) : null);
-                            $currArrived = $get("delivery_points.{$dp->id}.arrived_at") ? Carbon::parse($get("delivery_points.{$dp->id}.arrived_at")) : null;
-                            $tD = $get("delivery_points.{$dp->id}.delivered_at") ? Carbon::parse($get("delivery_points.{$dp->id}.delivered_at")) : null;
+                            $cursor = $get('summary_departed_at') ? Carbon::parse($get('summary_departed_at'))->second(0) : null;
+                            $travelMins = null;
+                            $unloadingMins = null;
 
-                            $travel = $duration(($prevTime && $currArrived) ? (int) abs($currArrived->diffInMinutes($prevTime)) : null);
-                            $unloading = $duration(($currArrived && $tD) ? (int) abs($tD->diffInMinutes($currArrived)) : null);
+                            foreach ($deliveryPoints as $i => $item) {
+                                $itemArrived = $get("delivery_points.{$item->id}.arrived_at") ? Carbon::parse($get("delivery_points.{$item->id}.arrived_at"))->second(0) : null;
+                                $itemDelivered = $get("delivery_points.{$item->id}.delivered_at") ? Carbon::parse($get("delivery_points.{$item->id}.delivered_at"))->second(0) : null;
+
+                                if ($i === $idx) {
+                                    $travelMins = ($cursor !== null && $itemArrived !== null)
+                                        ? ($itemArrived->gt($cursor) ? (int) $cursor->diffInMinutes($itemArrived) : 0)
+                                        : null;
+                                    $unloadingMins = ($itemArrived !== null && $itemDelivered !== null)
+                                        ? ($itemDelivered->gt($itemArrived) ? (int) $itemArrived->diffInMinutes($itemDelivered) : 0)
+                                        : null;
+
+                                    break;
+                                }
+
+                                if ($itemArrived !== null && ($cursor === null || $itemArrived->gt($cursor))) {
+                                    $cursor = $itemArrived;
+                                }
+                                if ($itemDelivered !== null && ($cursor === null || $itemDelivered->gt($cursor))) {
+                                    $cursor = $itemDelivered;
+                                }
+                            }
+
+                            $travel = $duration($travelMins);
+                            $unloading = $duration($unloadingMins);
 
                             return new HtmlString(<<<HTML
                                 <div class="flex items-center justify-between gap-4 rounded-lg bg-gray-50/80 dark:bg-gray-800/50 px-3.5 py-1.5 text-xs border border-gray-200/80 dark:border-gray-700/60 -mt-1">
@@ -2213,25 +2234,31 @@ class TripStatisticsReport extends Page
                     ->content(function (Get $get) use ($duration, $deliveryPoints): HtmlString {
                         $totalMins = 0;
                         $hasTravel = false;
-                        foreach ($deliveryPoints as $idx => $dp) {
-                            $prevTime = ($idx === 0)
-                                ? ($get('summary_departed_at') ? Carbon::parse($get('summary_departed_at')) : null)
-                                : ($get("delivery_points.{$deliveryPoints[$idx - 1]->id}.delivered_at") ? Carbon::parse($get("delivery_points.{$deliveryPoints[$idx - 1]->id}.delivered_at")) : null);
-                            $currArrived = $get("delivery_points.{$dp->id}.arrived_at") ? Carbon::parse($get("delivery_points.{$dp->id}.arrived_at")) : null;
-                            if ($prevTime && $currArrived) {
-                                $totalMins += (int) abs($currArrived->diffInMinutes($prevTime));
-                                $hasTravel = true;
-                            }
-                        }
-
                         $totalUnload = 0;
                         $hasUnload = false;
+                        $cursor = $get('summary_departed_at') ? Carbon::parse($get('summary_departed_at'))->second(0) : null;
+
                         foreach ($deliveryPoints as $dp) {
-                            $tC = $get("delivery_points.{$dp->id}.arrived_at") ? Carbon::parse($get("delivery_points.{$dp->id}.arrived_at")) : null;
-                            $tD = $get("delivery_points.{$dp->id}.delivered_at") ? Carbon::parse($get("delivery_points.{$dp->id}.delivered_at")) : null;
-                            if ($tC && $tD) {
-                                $totalUnload += (int) abs($tD->diffInMinutes($tC));
+                            $tC = $get("delivery_points.{$dp->id}.arrived_at") ? Carbon::parse($get("delivery_points.{$dp->id}.arrived_at"))->second(0) : null;
+                            $tD = $get("delivery_points.{$dp->id}.delivered_at") ? Carbon::parse($get("delivery_points.{$dp->id}.delivered_at"))->second(0) : null;
+
+                            if ($cursor !== null && $tC !== null) {
+                                if ($tC->gt($cursor)) {
+                                    $totalMins += (int) $cursor->diffInMinutes($tC);
+                                }
+                                $hasTravel = true;
+                            }
+                            if ($tC !== null && ($cursor === null || $tC->gt($cursor))) {
+                                $cursor = $tC;
+                            }
+                            if ($tC !== null && $tD !== null) {
+                                if ($tD->gt($tC)) {
+                                    $totalUnload += (int) $tC->diffInMinutes($tD);
+                                }
                                 $hasUnload = true;
+                            }
+                            if ($tD !== null && ($cursor === null || $tD->gt($cursor))) {
+                                $cursor = $tD;
                             }
                         }
 

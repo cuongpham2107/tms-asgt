@@ -394,3 +394,51 @@ test('billing statement computes billable loading and unloading waits from raw d
         ->and(round((float) $sheet->getCell('O13')->getValue() * 1440))->toBe(180.0)
         ->and(round((float) $sheet->getCell('P13')->getValue() * 1440))->toBe(240.0);
 });
+
+test('clc billing statement splits multi-point order into one row per delivery point with per-leg travel and unloading durations', function () {
+    $this->customer->update(['code' => 'CLC']);
+    $drop2 = Location::create(['code' => 'ASG', 'name' => 'ASG', 'address' => 'Nội Bài, Hà Nội', 'loc_type' => 'delivery', 'is_active' => true]);
+    $drop3 = Location::create(['code' => 'ALSC', 'name' => 'ALSC', 'address' => 'Nội Bài, Hà Nội', 'loc_type' => 'delivery', 'is_active' => true]);
+
+    $this->order->deliveryPoints()->first()->update([
+        'arrived_at' => Carbon::parse('2026-10-20 15:05:00'),
+        'delivered_at' => Carbon::parse('2026-10-20 15:05:00'),
+    ]);
+    OrderDeliveryPoint::create([
+        'order_id' => $this->order->id,
+        'location_id' => $drop2->id,
+        'sequence' => 2,
+        'arrived_at' => Carbon::parse('2026-10-20 15:17:00'),
+        'delivered_at' => Carbon::parse('2026-10-20 15:17:00'),
+    ]);
+    OrderDeliveryPoint::create([
+        'order_id' => $this->order->id,
+        'location_id' => $drop3->id,
+        'sequence' => 3,
+        'arrived_at' => Carbon::parse('2026-10-20 17:26:00'),
+        'delivered_at' => Carbon::parse('2026-10-20 17:35:00'),
+    ]);
+
+    $rows = ($this->page)()->instance()->getAllRows()->map(function (array $row): array {
+        $row['time_a'] = '2026-10-20 12:00:00';
+        $row['time_b'] = '2026-10-20 14:00:00';
+
+        return $row;
+    });
+
+    $sheet = app(BillingStatementExporter::class)->build($rows, $this->customer->fresh(), 'CLC')['spreadsheet']->getActiveSheet();
+
+    // CLC template: A STT, E Điểm trả, L TG đóng, M TG di chuyển, N TG hạ hàng, R Đơn giá trước ĐC, S Đơn giá (chỉ dòng 1 có tiền).
+    expect($sheet->getCell('A13')->getValue())->toBe(1)
+        ->and($sheet->getCell('A14')->getValue())->toBe(1)
+        ->and($sheet->getCell('A15')->getValue())->toBe(1)
+        ->and(round((float) $sheet->getCell('M13')->getValue() * 1440))->toBe(65.0)
+        ->and(round((float) $sheet->getCell('N13')->getValue() * 1440))->toBe(0.0)
+        ->and(round((float) $sheet->getCell('M14')->getValue() * 1440))->toBe(12.0)
+        ->and(round((float) $sheet->getCell('N14')->getValue() * 1440))->toBe(0.0)
+        ->and(round((float) $sheet->getCell('M15')->getValue() * 1440))->toBe(129.0)
+        ->and(round((float) $sheet->getCell('N15')->getValue() * 1440))->toBe(9.0)
+        ->and($sheet->getCell('R13')->getValue())->toBe(1_000_000.0)
+        ->and($sheet->getCell('R14')->getValue())->toBeNull()
+        ->and($sheet->getCell('R15')->getValue())->toBeNull();
+});

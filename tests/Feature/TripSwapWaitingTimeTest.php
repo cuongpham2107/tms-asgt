@@ -585,3 +585,53 @@ test('route travel time benchmark splits travel column K and warehouse entry col
         ->and($sheet->getCell('AL5')->getValue())->toBe(390)
         ->and($sheet->getCell('AM5')->getValue())->toBe("Di chuyển 17:30–23:37 (367') + Hạ 30/11 23:37–01/12 00:00 (23')");
 });
+
+test('multi-point order splits travel column K and warehouse entry column L leg-by-leg using route benchmarks', function () {
+    $drop2 = Location::create(['code' => 'SEV', 'name' => 'SEV', 'lat' => 21.25, 'lng' => 105.9, 'loc_type' => 'delivery', 'is_active' => true]);
+
+    // Chặng 1: ALSB -> NBA chuẩn 30', thực tế 44' -> K1 = 30', L1 = 14'
+    // Chặng 2: NBA -> SEV chuẩn 35', thực tế 10' -> K2 = 10', L2 = 0'
+    // Tổng: K = 40', L = 14' (thay vì lấy theo cặp ALSB -> SEV)
+    RouteTravelTime::create(['from_location_id' => $this->pickup->id, 'to_location_id' => $this->delivery->id, 'standard_minutes' => 30, 'is_active' => true]);
+    RouteTravelTime::create(['from_location_id' => $this->delivery->id, 'to_location_id' => $drop2->id, 'standard_minutes' => 35, 'is_active' => true]);
+
+    $driver = User::factory()->create(['name' => 'Nguyễn Văn Multi']);
+    $trip = Trip::create([
+        'trip_code' => 'CD-MULTI-LEG',
+        'vehicle_id' => $this->vehicle->id,
+        'driver_id' => $driver->id,
+        'status' => TripStatus::Completed,
+        'started_at' => Carbon::parse('2026-12-01 11:19:00'),
+        'completed_at' => Carbon::parse('2026-12-01 17:21:00'),
+    ]);
+
+    $order = Order::create([
+        'order_code' => 'ASG-MULTI-LEG',
+        'type' => OrderType::Hhhk,
+        'area_id' => $this->area->id,
+        'customer_id' => $this->customer->id,
+        'trip_id' => $trip->id,
+        'pickup_location_id' => $this->pickup->id,
+        'status' => OrderStatus::Completed,
+        'created_by' => $this->admin->id,
+    ]);
+
+    $dp1 = OrderDeliveryPoint::create(['order_id' => $order->id, 'location_id' => $this->delivery->id, 'sequence' => 1, 'status' => OrderDeliveryPointStatus::Delivered]);
+    $dp2 = OrderDeliveryPoint::create(['order_id' => $order->id, 'location_id' => $drop2->id, 'sequence' => 2, 'status' => OrderDeliveryPointStatus::Delivered]);
+
+    TripCheckpoint::create(['trip_id' => $trip->id, 'order_id' => $order->id, 'driver_id' => $driver->id, 'checkpoint_type' => CheckpointType::ArrivedPickup, 'occurred_at' => Carbon::parse('2026-12-01 11:19:00')]);
+    TripCheckpoint::create(['trip_id' => $trip->id, 'order_id' => $order->id, 'driver_id' => $driver->id, 'checkpoint_type' => CheckpointType::LeftPickup, 'occurred_at' => Carbon::parse('2026-12-01 13:40:00')]);
+    TripCheckpoint::create(['trip_id' => $trip->id, 'order_id' => $order->id, 'delivery_point_id' => $dp1->id, 'driver_id' => $driver->id, 'checkpoint_type' => CheckpointType::ArrivedDelivery, 'occurred_at' => Carbon::parse('2026-12-01 14:24:00')]);
+    TripCheckpoint::create(['trip_id' => $trip->id, 'order_id' => $order->id, 'delivery_point_id' => $dp1->id, 'driver_id' => $driver->id, 'checkpoint_type' => CheckpointType::Completed, 'occurred_at' => Carbon::parse('2026-12-01 14:35:00')]);
+    TripCheckpoint::create(['trip_id' => $trip->id, 'order_id' => $order->id, 'delivery_point_id' => $dp2->id, 'driver_id' => $driver->id, 'checkpoint_type' => CheckpointType::ArrivedDelivery, 'occurred_at' => Carbon::parse('2026-12-01 14:45:00')]);
+    TripCheckpoint::create(['trip_id' => $trip->id, 'order_id' => $order->id, 'delivery_point_id' => $dp2->id, 'driver_id' => $driver->id, 'checkpoint_type' => CheckpointType::Completed, 'occurred_at' => Carbon::parse('2026-12-01 17:21:00')]);
+
+    $sheet = app(TripExcelExportService::class)->buildSpreadsheet(collect([loadTripForExport($trip)]))->getSheet(0);
+
+    expect($sheet->getCell('J5')->getValue())->toBe(141)
+        ->and($sheet->getCell('K5')->getValue())->toBe(40)
+        ->and($sheet->getCell('L5')->getValue())->toBe(14)
+        ->and($sheet->getCell('M5')->getValue())->toBe(167)
+        ->and($sheet->getCell('O5')->getValue())->toBe(362)
+        ->and($sheet->getCell('AD5')->getValue())->toBe(362);
+});

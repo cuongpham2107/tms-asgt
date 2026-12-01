@@ -363,7 +363,7 @@ class BillingStatementTemplates
      * @param  ?list<string>  $rateTypes
      * @return array{customer_code: string, label: string, title: string, customer_label: string, columns: list<array{0: string, 1: string, 2: ?string}>, layout: string, rate_types: ?list<string>}
      */
-    private static function make(string $customerCode, string $label, string $title, array $columns, string $customerLabel = 'Tên khách hàng', string $layout = 'single', ?array $rateTypes = null): array
+    private static function make(string $customerCode, string $label, string $title, array $columns, string $customerLabel = 'Tên khách hàng', string $layout = 'per_drop', ?array $rateTypes = null): array
     {
         return [
             'customer_code' => $customerCode,

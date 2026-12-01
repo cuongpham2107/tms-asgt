@@ -665,6 +665,9 @@ class TripExcelExportService
                     driverKmSplits: $driverSplits,
                     swapTimeline: $swapTimeline,
                     standardTravelMinutes: $emptyStandardTravelMinutes,
+                    routeTravelBenchmarks: $routeTravelBenchmarks,
+                    fromLocationId: $trip->start_location_id,
+                    toLocationId: $trip->end_location_id,
                 ));
 
                 continue;
@@ -772,6 +775,9 @@ class TripExcelExportService
                     driverKmSplits: $driverSplits,
                     swapTimeline: $swapTimeline,
                     standardTravelMinutes: $orderStandardTravelMinutes,
+                    routeTravelBenchmarks: $routeTravelBenchmarks,
+                    fromLocationId: $fromLocationId,
+                    toLocationId: $toLocationId,
                 ));
             }
         }
@@ -786,9 +792,12 @@ class TripExcelExportService
      * nguyên bản phục vụ tính phí chờ khách hàng.
      *
      * @param  list<array{start: Carbon, end: Carbon, minutes?: int}>  $unmannedGaps
+     * @param  array<string, int>  $routeTravelBenchmarks
      * @return array{
      *     time_loading: ?int,
      *     time_travel: ?int,
+     *     time_moving: ?int,
+     *     time_warehouse_entry: ?int,
      *     time_unloading: ?int,
      *     time_waiting_22h: int,
      *     time_total_trip: ?int,
@@ -807,6 +816,9 @@ class TripExcelExportService
         ?Order $order = null,
         ?Trip $trip = null,
         array $unmannedGaps = [],
+        array $routeTravelBenchmarks = [],
+        ?int $fromLocationId = null,
+        ?int $toLocationId = null,
     ): array {
         $minute = fn (?Carbon $t): ?Carbon => $t?->copy()->second(0);
         $mA = $minute($timeA);
@@ -833,6 +845,8 @@ class TripExcelExportService
                 $timelines = $this->extractChronologicalDeliveryPointTimelines($order, $checkpoints);
 
                 $totalTravel = 0;
+                $totalMoving = 0;
+                $totalWarehouseEntry = 0;
                 $hasTravel = false;
                 $travelIntervals = [];
                 $totalUnloading = 0;
@@ -840,19 +854,31 @@ class TripExcelExportService
                 $hasUnloading = false;
                 $unloadingIntervals = [];
                 $cursor = $mB;
+                $prevLocationId = $fromLocationId ?? $order->pickup_location_id ?? $trip?->start_location_id;
                 $time4 = 0;
 
                 foreach ($timelines as $entry) {
                     $dpC = $entry['arrived']?->copy()->second(0);
                     $dpD = $entry['delivered']?->copy()->second(0);
+                    $dpLocationId = $entry['dp']->location_id;
 
-                    // Chặng di chuyển tới điểm này (không tính ngược thời gian khi các điểm bị chồng lấn)
+                    // Chặng di chuyển tới điểm này (tách TG di chuyển & TG vào kho theo từng chặng thực tế)
                     if ($dpC) {
                         if ($cursor) {
+                            $legTravel = $dpC->gt($cursor)
+                                ? (TripSwapTimelineService::subtractGaps($cursor, $dpC, $unmannedGaps) ?? 0)
+                                : 0;
                             if ($dpC->gt($cursor)) {
-                                $totalTravel += TripSwapTimelineService::subtractGaps($cursor, $dpC, $unmannedGaps) ?? 0;
+                                $totalTravel += $legTravel;
                                 $travelIntervals[] = [$cursor, $dpC];
                             }
+
+                            $legStandard = ($prevLocationId !== null && $dpLocationId !== null)
+                                ? ($routeTravelBenchmarks["{$prevLocationId}:{$dpLocationId}"] ?? null)
+                                : null;
+                            $legMoving = $legStandard !== null ? min($legStandard, $legTravel) : $legTravel;
+                            $totalMoving += $legMoving;
+                            $totalWarehouseEntry += max(0, $legTravel - $legMoving);
                             $hasTravel = true;
                         }
 
@@ -891,6 +917,10 @@ class TripExcelExportService
                     } elseif ($dpD && ($cursor === null || $dpD->gt($cursor))) {
                         $cursor = $dpD;
                     }
+
+                    if ($dpLocationId !== null) {
+                        $prevLocationId = $dpLocationId;
+                    }
                 }
 
                 $time2 = $hasTravel ? $totalTravel : null;
@@ -899,6 +929,8 @@ class TripExcelExportService
                 return [
                     'time_loading' => $time1,
                     'time_travel' => $time2,
+                    'time_moving' => $hasTravel ? $totalMoving : null,
+                    'time_warehouse_entry' => $hasTravel ? $totalWarehouseEntry : null,
                     'time_unloading' => $time3,
                     'time_waiting_22h' => $time4,
                     'time_total_trip' => ($time1 !== null || $time2 !== null || $time3 !== null)
@@ -917,6 +949,15 @@ class TripExcelExportService
             ? ($mC->gte($mB) ? TripSwapTimelineService::subtractGaps($mB, $mC, $unmannedGaps) : (int) abs($mC->diffInMinutes($mB)))
             : null;
         $travelIntervals = ($mB && $mC && $mC->gt($mB)) ? [[$mB, $mC]] : [];
+        $singleStandard = ($fromLocationId !== null && $toLocationId !== null)
+            ? ($routeTravelBenchmarks["{$fromLocationId}:{$toLocationId}"] ?? null)
+            : null;
+        $timeMoving = $time2 === null
+            ? null
+            : ($singleStandard !== null ? min($singleStandard, $time2) : $time2);
+        $timeWarehouseEntry = $time2 === null
+            ? null
+            : max(0, $time2 - $timeMoving);
         $rawTime3 = ($mC && $mD) ? (int) abs($mD->diffInMinutes($mC)) : null;
         $time3 = ($mC && $mD)
             ? ($mD->gte($mC) ? TripSwapTimelineService::subtractGaps($mC, $mD, $unmannedGaps) : (int) abs($mD->diffInMinutes($mC)))
@@ -940,6 +981,8 @@ class TripExcelExportService
         return [
             'time_loading' => $time1,
             'time_travel' => $time2,
+            'time_moving' => $timeMoving,
+            'time_warehouse_entry' => $timeWarehouseEntry,
             'time_unloading' => $time3,
             'time_waiting_22h' => $time4,
             'time_total_trip' => ($time1 !== null || $time2 !== null || $time3 !== null)
@@ -1029,6 +1072,9 @@ class TripExcelExportService
         array $driverKmSplits = [],
         ?array $swapTimeline = null,
         ?int $standardTravelMinutes = null,
+        array $routeTravelBenchmarks = [],
+        ?int $fromLocationId = null,
+        ?int $toLocationId = null,
     ): array {
         $ownerLabel = match ($vehicleOwner) {
             'company', VehicleOwnerType::Company->value => 'Xe công ty',
@@ -1055,19 +1101,35 @@ class TripExcelExportService
         };
 
         $unmannedGaps = $swapTimeline['unmanned_gaps'] ?? [];
-        $durations = $this->tripDurations($timeA, $timeB, $timeC, $timeD, $order, $trip, $unmannedGaps);
+        $durations = $this->tripDurations(
+            $timeA,
+            $timeB,
+            $timeC,
+            $timeD,
+            $order,
+            $trip,
+            $unmannedGaps,
+            $routeTravelBenchmarks,
+            $fromLocationId,
+            $toLocationId,
+        );
         $loadingIntervals = $durations['loading_intervals'];
         $travelIntervals = $durations['travel_intervals'];
         $unloadingIntervals = $durations['unloading_intervals'];
         unset($durations['loading_intervals'], $durations['travel_intervals'], $durations['unloading_intervals']);
 
         $actualTravel = $durations['time_travel'];
-        $timeMoving = $actualTravel === null
-            ? null
-            : ($standardTravelMinutes !== null ? min($standardTravelMinutes, $actualTravel) : $actualTravel);
-        $timeWarehouseEntry = $actualTravel === null
-            ? null
-            : max(0, $actualTravel - $timeMoving);
+        if ($routeTravelBenchmarks !== []) {
+            $timeMoving = $durations['time_moving'];
+            $timeWarehouseEntry = $durations['time_warehouse_entry'];
+        } else {
+            $timeMoving = $actualTravel === null
+                ? null
+                : ($standardTravelMinutes !== null ? min($standardTravelMinutes, $actualTravel) : $actualTravel);
+            $timeWarehouseEntry = $actualTravel === null
+                ? null
+                : max(0, $actualTravel - $timeMoving);
+        }
 
         $waitingMinutes = ($durations['time_loading'] !== null || $durations['time_travel'] !== null || $durations['time_unloading'] !== null)
             ? (($durations['time_loading'] ?? 0) + ($durations['time_travel'] ?? 0) + ($durations['time_unloading'] ?? 0))
