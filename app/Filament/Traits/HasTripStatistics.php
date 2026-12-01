@@ -581,7 +581,8 @@ trait HasTripStatistics
             'timeC' => $timestamp($row['time_c'] ?? null),
             'timeD' => $timestamp($row['time_d'] ?? null),
             'loading' => $row['time_loading'] ?? null,
-            'travel' => $row['time_travel'] ?? null,
+            'travel' => $row['time_moving'] ?? $row['time_travel'] ?? null,
+            'warehouseEntry' => $row['time_warehouse_entry'] ?? (($row['time_travel'] ?? null) !== null ? 0 : null),
             'unloading' => $row['time_unloading'] ?? null,
             'waiting22h' => (int) ($row['time_waiting_22h'] ?? 0) > 0 ? (int) $row['time_waiting_22h'] : null,
             'totalTime' => $row['time_total_trip'] ?? null,
@@ -684,6 +685,13 @@ trait HasTripStatistics
         $time = fn (mixed $value): ?string => $value ? Carbon::parse($value)->format('H:i d/m') : null;
         $positive = fn (mixed $value): ?float => (float) $value > 0 ? (float) $value : null;
 
+        $movingMinutes = array_key_exists('time_moving', $row)
+            ? $row['time_moving']
+            : ($row['time_travel'] ?? null);
+        $warehouseEntryMinutes = array_key_exists('time_warehouse_entry', $row)
+            ? $row['time_warehouse_entry']
+            : (($row['time_travel'] ?? null) !== null ? 0 : null);
+
         return [
             'key' => 'single-'.$row['trip_id'].'-'.($row['order_id'] ?? 'trip'),
             'stt' => $stt,
@@ -700,8 +708,10 @@ trait HasTripStatistics
             'timeD' => $time($row['time_d'] ?? null),
             'loading' => $this->formatDuration($row['time_loading'] ?? null),
             'loadingTitle' => $this->formatDurationTooltip($row['time_loading'] ?? null),
-            'travel' => $this->formatDuration($row['time_travel'] ?? null),
-            'travelTitle' => $this->formatDurationTooltip($row['time_travel'] ?? null),
+            'travel' => $this->formatDuration($movingMinutes),
+            'travelTitle' => $this->formatDurationTooltip($movingMinutes),
+            'warehouseEntry' => $this->formatDuration($warehouseEntryMinutes),
+            'warehouseEntryTitle' => $this->formatDurationTooltip($warehouseEntryMinutes),
             'unloading' => $this->formatDuration($row['time_unloading'] ?? null),
             'unloadingTitle' => $this->formatDurationTooltip($row['time_unloading'] ?? null),
             'waiting22h' => ($row['time_waiting_22h'] ?? 0) > 0 ? $this->formatDuration($row['time_waiting_22h']) : null,

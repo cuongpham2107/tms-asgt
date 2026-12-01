@@ -245,23 +245,28 @@ class TripSwapTimelineService
     }
 
     /**
-     * Tính số phút chờ đóng hàng, chờ hạ hàng và chuỗi diễn giải chi tiết các khoảng chờ thuộc về một tài xế.
+     * Tính số phút chờ (gồm đóng hàng, di chuyển/chờ vào kho và hạ hàng) và chuỗi diễn giải chi tiết
+     * các chặng thuộc về một tài xế trong khung ca của tài xế đó.
      *
      * @param  array{start_at: ?Carbon, end_at: ?Carbon}  $driverWindow
      * @param  list<array{0: Carbon, 1: Carbon}>  $loadingIntervals
      * @param  list<array{0: Carbon, 1: Carbon}>  $unloadingIntervals
      * @param  list<array{start: Carbon, end: Carbon, minutes?: int}>  $unmannedGaps
-     * @return array{loading: int, unloading: int, total: int, detail: string}
+     * @param  list<array{0: Carbon, 1: Carbon}>  $travelIntervals
+     * @return array{loading: int, travel: int, unloading: int, total: int, detail: string}
      */
     public static function driverWaitingMinutes(
         array $driverWindow,
         array $loadingIntervals,
         array $unloadingIntervals,
         array $unmannedGaps = [],
+        array $travelIntervals = [],
     ): array {
-        $parts = [];
+        /** @var list<array{start: int, order: int, text: string}> $segments */
+        $segments = [];
+        $sequence = 0;
 
-        $collect = function (array $intervals, string $label) use ($driverWindow, $unmannedGaps, &$parts): int {
+        $collect = function (array $intervals, string $label) use ($driverWindow, $unmannedGaps, &$segments, &$sequence): int {
             $total = 0;
 
             foreach ($intervals as [$ivStart, $ivEnd]) {
@@ -291,7 +296,11 @@ class TripSwapTimelineService
                     $range = $segStart->isSameDay($segEnd)
                         ? $segStart->format('H:i').'–'.$segEnd->format('H:i')
                         : $segStart->format('d/m H:i').'–'.$segEnd->format('d/m H:i');
-                    $parts[] = "{$label} {$range} ({$mins}')";
+                    $segments[] = [
+                        'start' => $segStart->getTimestamp(),
+                        'order' => $sequence++,
+                        'text' => "{$label} {$range} ({$mins}')",
+                    ];
                 }
             }
 
@@ -299,13 +308,17 @@ class TripSwapTimelineService
         };
 
         $loading = $collect($loadingIntervals, 'Đóng');
+        $travel = $collect($travelIntervals, 'Di chuyển');
         $unloading = $collect($unloadingIntervals, 'Hạ');
+
+        usort($segments, static fn (array $a, array $b): int => ($a['start'] <=> $b['start']) ?: ($a['order'] <=> $b['order']));
 
         return [
             'loading' => $loading,
+            'travel' => $travel,
             'unloading' => $unloading,
-            'total' => $loading + $unloading,
-            'detail' => implode(' + ', $parts),
+            'total' => $loading + $travel + $unloading,
+            'detail' => implode(' + ', array_column($segments, 'text')),
         ];
     }
 

@@ -42,6 +42,8 @@ interface Row {
     loadingTitle: string
     travel: string
     travelTitle: string
+    warehouseEntry: string
+    warehouseEntryTitle: string
     unloading: string
     unloadingTitle: string
     waiting22h: string | null
@@ -364,9 +366,10 @@ function buildColumns(showChargeableWeight: boolean, showCharges: boolean, canEd
         { key: 'timeB', groupId: 1, label: 'TG xe chạy (B)', align: 'center', minWidth: 115, extra: 'px-3 font-mono text-gray-700 dark:text-gray-300', render: (row) => row.timeB || '—' },
         { key: 'timeC', groupId: 1, label: 'TG đến (C)', align: 'center', minWidth: 115, extra: 'px-3 font-mono text-gray-700 dark:text-gray-300', render: (row) => row.timeC || '—' },
         { key: 'timeD', groupId: 1, label: 'TG hạ hàng (D)', align: 'center', minWidth: 115, extra: 'px-3 font-mono text-gray-700 dark:text-gray-300', render: (row) => row.timeD || '—' },
-        { key: 'loading', groupId: 2, label: 'TG đóng (1)', title: 'B - A (phút)', align: 'center', minWidth: 85, extra: 'px-2.5 font-medium text-gray-700 dark:text-gray-300', render: (row) => <span title={row.loadingTitle}>{row.loading}</span> },
-        { key: 'travel', groupId: 2, label: 'TG chạy (2)', title: 'C - B (phút)', align: 'center', minWidth: 85, extra: 'px-2.5 font-medium text-gray-700 dark:text-gray-300', render: (row) => <span title={row.travelTitle}>{row.travel}</span> },
-        { key: 'unloading', groupId: 2, label: 'TG hạ (3)', title: 'D - C (phút)', align: 'center', minWidth: 85, extra: 'px-2.5 font-medium text-gray-700 dark:text-gray-300', render: (row) => <span title={row.unloadingTitle}>{row.unloading}</span> },
+        { key: 'loading', groupId: 2, label: 'TG đóng', title: 'B - A (phút)', align: 'center', minWidth: 85, extra: 'px-2.5 font-medium text-gray-700 dark:text-gray-300', render: (row) => <span title={row.loadingTitle}>{row.loading}</span> },
+        { key: 'travel', groupId: 2, label: 'TG di chuyển', title: 'Thời gian di chuyển chuẩn / thực tế (phút)', align: 'center', minWidth: 95, extra: 'px-2.5 font-medium text-gray-700 dark:text-gray-300', render: (row) => <span title={row.travelTitle}>{row.travel}</span> },
+        { key: 'warehouseEntry', groupId: 2, label: 'TG vào kho', title: 'Thời gian chờ vào kho = (C - B) - TG di chuyển (phút)', align: 'center', minWidth: 90, extra: 'px-2.5 font-medium text-gray-700 dark:text-gray-300', render: (row) => <span title={row.warehouseEntryTitle}>{row.warehouseEntry}</span> },
+        { key: 'unloading', groupId: 2, label: 'TG hạ', title: 'D - C (phút)', align: 'center', minWidth: 85, extra: 'px-2.5 font-medium text-gray-700 dark:text-gray-300', render: (row) => <span title={row.unloadingTitle}>{row.unloading}</span> },
         {
             key: 'waiting22h',
             groupId: 2,
@@ -382,10 +385,10 @@ function buildColumns(showChargeableWeight: boolean, showCharges: boolean, canEd
         {
             key: 'totalTime',
             groupId: 2,
-            label: 'Tổng TG (1+2+3)',
-            title: '(1) + (2) + (3) (phút)',
+            label: 'Tổng TG',
+            title: 'Đóng + Di chuyển + Vào kho + Hạ (phút)',
             align: 'center',
-            minWidth: 105,
+            minWidth: 100,
             extra: 'px-3 font-bold text-primary-600 dark:text-primary-400',
             titleClassName: 'font-bold text-sky-300',
             render: (row) => <span title={row.totalTimeTitle}>{row.totalTime}</span>,

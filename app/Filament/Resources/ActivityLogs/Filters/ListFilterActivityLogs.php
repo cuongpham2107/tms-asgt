@@ -45,6 +45,7 @@ class ListFilterActivityLogs extends Filter
         'App\Models\FeeType' => 'Loại phụ phí',
         'App\Models\Customer' => 'Khách hàng',
         'App\Models\Location' => 'Địa điểm',
+        'App\Models\RouteTravelTime' => 'Định mức TG di chuyển',
     ];
 
     public static function make(?string $name = 'list_filter_activity_logs'): static

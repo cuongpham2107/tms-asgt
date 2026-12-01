@@ -176,11 +176,14 @@ class BillingStatementExporter
             ->filter()
             ->implode('; ');
 
+        $rawLoading = $row['raw_time_loading'] ?? $row['time_loading'] ?? null;
+        $rawUnloading = $row['raw_time_unloading'] ?? $row['time_unloading'] ?? null;
+
         $waits = $charge === null ? null : $this->calculator->previewWaiting(
             $order,
             $charge,
-            (int) ($row['time_loading'] ?? 0),
-            $deliveryPoints->count() > 1 ? null : (int) ($row['time_unloading'] ?? 0),
+            (int) ($rawLoading ?? 0),
+            $deliveryPoints->count() > 1 ? null : (int) ($rawUnloading ?? 0),
         );
 
         return [
@@ -209,9 +212,9 @@ class BillingStatementExporter
             'time_arrived' => $this->carbon($row['time_c'] ?? null),
             'time_unloaded' => $timeUnloaded,
             'unload_date' => $timeUnloaded?->copy()->startOfDay(),
-            'duration_loading' => $row['time_loading'] ?? null,
+            'duration_loading' => $rawLoading,
             'duration_travel' => $row['time_travel'] ?? null,
-            'duration_unloading' => $row['time_unloading'] ?? null,
+            'duration_unloading' => $rawUnloading,
             'wait_loading' => $waits['billable_loading'] ?? null,
             'wait_unloading' => $waits['billable_unloading'] ?? null,
             'wait_total' => $charge?->waiting_minutes,

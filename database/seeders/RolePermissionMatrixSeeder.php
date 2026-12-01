@@ -277,7 +277,7 @@ class RolePermissionMatrixSeeder extends Seeder
      */
     private static function managementPermissions(string $level): array
     {
-        return static::resourcePermissions(['Area', 'Customer', 'Location', 'User', 'Vehicle'], $level);
+        return static::resourcePermissions(['Area', 'Customer', 'Location', 'RouteTravelTime', 'User', 'Vehicle'], $level);
     }
 
     /**

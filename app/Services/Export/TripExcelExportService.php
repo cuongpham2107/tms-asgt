@@ -15,6 +15,7 @@ use App\Models\FeeType;
 use App\Models\FreightRate;
 use App\Models\Order;
 use App\Models\OrderCharge;
+use App\Models\RouteTravelTime;
 use App\Models\Trip;
 use App\Models\TripCheckpoint;
 use App\Models\User;
@@ -174,7 +175,13 @@ class TripExcelExportService
         $resolvedEmptyRows = $emptyRows ?? collect();
 
         $rowNeedsRefresh = static function (array $row): bool {
-            if (! array_key_exists('driver_km_splits', $row) || ! array_key_exists('swap_gap_minutes', $row) || ! array_key_exists('waiting_detail', $row)) {
+            if (
+                ! array_key_exists('driver_km_splits', $row)
+                || ! array_key_exists('swap_gap_minutes', $row)
+                || ! array_key_exists('waiting_detail', $row)
+                || ! array_key_exists('time_moving', $row)
+                || ! array_key_exists('time_warehouse_entry', $row)
+            ) {
                 return true;
             }
 
@@ -195,7 +202,7 @@ class TripExcelExportService
                 $key = ($row['trip_id'] ?? '').':'.($row['order_id'] ?? '');
                 $fresh = $freshByKey->get($key);
                 if ($fresh !== null) {
-                    foreach (['time_loading', 'time_travel', 'time_unloading', 'time_waiting_22h', 'time_total_trip', 'raw_time_loading', 'raw_time_unloading', 'waiting_minutes', 'waiting_detail', 'swap_gap_minutes', 'driver_km_splits'] as $field) {
+                    foreach (['time_loading', 'time_travel', 'time_moving', 'time_warehouse_entry', 'time_unloading', 'time_waiting_22h', 'time_total_trip', 'raw_time_loading', 'raw_time_unloading', 'waiting_minutes', 'waiting_detail', 'swap_gap_minutes', 'driver_km_splits'] as $field) {
                         $row[$field] = $fresh[$field] ?? null;
                     }
                 }
@@ -439,7 +446,7 @@ class TripExcelExportService
             1,
             (int) $rows->map(fn (array $row): int => max(0, count($row['driver_km_splits'] ?? []) - 1))->max(),
         );
-        $lastColIndex = 31 + ($maxSwapDrivers * 7) + ($includeStatusColumn ? 1 : 0);
+        $lastColIndex = 32 + ($maxSwapDrivers * 7) + ($includeStatusColumn ? 1 : 0);
         $lastCol = Coordinate::stringFromColumnIndex($lastColIndex);
 
         // 1. Tiêu đề lớn
@@ -464,34 +471,35 @@ class TripExcelExportService
             'H4' => 'Thời gian đến',
             'I4' => 'Thời gian hạ hàng',
             'J4' => 'Thời gian xe đóng hàng (phút)',
-            'K4' => 'Thời gian xe di chuyển (phút)',
-            'L4' => 'Thời gian xe hạ hàng (phút)',
-            'M4' => 'Thời gian của chuyến tính đến thời gian chờ hạ hàng 22:00 (phút)',
-            'N4' => 'Thời gian cho 1 chuyến hàng (phút)',
-            'O4' => 'Khách hàng',
-            'P4' => $isEmptySheet ? 'Kho đến' : 'Kho đóng trả hàng',
-            'Q4' => 'Quản lý xe (xe công ty or xe thuê)',
-            'R4' => 'Loại xe',
-            'S4' => 'Ghi chú',
-            'T4' => 'Hàng quay đầu',
-            'U4' => 'PCS',
-            'V4' => 'GW',
-            'W4' => 'Loại hàng',
-            'X4' => 'Trọng tải tính cước',
-            'Y4' => 'Khu vực',
-            'Z4' => 'Họ tên lái xe',
-            'AA4' => 'Km có hàng',
-            'AB4' => 'Km không hàng',
-            'AC4' => 'TG chờ (phút)',
-            'AD4' => 'Chi tiết TG chờ',
-            'AE4' => 'Thời gian đảo lái',
+            'K4' => 'Thời gian di chuyển (phút)',
+            'L4' => 'Thời gian vào kho (phút)',
+            'M4' => 'Thời gian xe hạ hàng (phút)',
+            'N4' => 'Thời gian của chuyến tính đến thời gian chờ hạ hàng 22:00 (phút)',
+            'O4' => 'Thời gian cho 1 chuyến hàng (phút)',
+            'P4' => 'Khách hàng',
+            'Q4' => $isEmptySheet ? 'Kho đến' : 'Kho đóng trả hàng',
+            'R4' => 'Quản lý xe (xe công ty or xe thuê)',
+            'S4' => 'Loại xe',
+            'T4' => 'Ghi chú',
+            'U4' => 'Hàng quay đầu',
+            'V4' => 'PCS',
+            'W4' => 'GW',
+            'X4' => 'Loại hàng',
+            'Y4' => 'Trọng tải tính cước',
+            'Z4' => 'Khu vực',
+            'AA4' => 'Họ tên lái xe',
+            'AB4' => 'Km có hàng',
+            'AC4' => 'Km không hàng',
+            'AD4' => 'TG chờ (phút)',
+            'AE4' => 'Chi tiết TG chờ',
+            'AF4' => 'Thời gian đảo lái',
         ];
 
-        $dateTimeColIndices = [6, 7, 8, 9, 31];
-        $detailMaxWidths = [30 => 42.0];
+        $dateTimeColIndices = [6, 7, 8, 9, 32];
+        $detailMaxWidths = [31 => 42.0];
 
         for ($slot = 1; $slot <= $maxSwapDrivers; $slot++) {
-            $baseColIdx = 32 + (($slot - 1) * 7);
+            $baseColIdx = 33 + (($slot - 1) * 7);
             $nameCol = Coordinate::stringFromColumnIndex($baseColIdx);
             $loadedCol = Coordinate::stringFromColumnIndex($baseColIdx + 1);
             $emptyCol = Coordinate::stringFromColumnIndex($baseColIdx + 2);
@@ -570,7 +578,7 @@ class TripExcelExportService
             headerRows: [4],
             dataRowRanges: $rows->isNotEmpty() ? [[5, $lastRow]] : [],
             minWidths: $minWidths,
-            maxWidths: [5 => 36.0, 15 => 28.0, 19 => 34.0, ...$detailMaxWidths],
+            maxWidths: [5 => 36.0, 16 => 28.0, 20 => 34.0, ...$detailMaxWidths],
         );
     }
 
@@ -599,6 +607,7 @@ class TripExcelExportService
 
         [$driverSplitsByTripId, $swapTimelinesByTripId] = $this->resolveTripDriverSplitsAndTimelines($trips, $withDriverSplits);
         $this->preloadJourneyRelations($trips);
+        $routeTravelBenchmarks = RouteTravelTime::activeBenchmarkMap();
         $rows = collect();
 
         foreach ($trips as $trip) {
@@ -623,6 +632,10 @@ class TripExcelExportService
                 $journey = ($startLoc && $endLoc)
                     ? "{$startLoc} -> {$endLoc}"
                     : (trim("{$startLoc}{$endLoc}") ?: trim((string) ($trip->note ?? '')));
+
+                $emptyStandardTravelMinutes = ($trip->start_location_id !== null && $trip->end_location_id !== null)
+                    ? ($routeTravelBenchmarks["{$trip->start_location_id}:{$trip->end_location_id}"] ?? null)
+                    : null;
 
                 $rows->push($this->formatTripSummaryRowData(
                     trip: $trip,
@@ -651,6 +664,7 @@ class TripExcelExportService
                     chargeableWeight: 0,
                     driverKmSplits: $driverSplits,
                     swapTimeline: $swapTimeline,
+                    standardTravelMinutes: $emptyStandardTravelMinutes,
                 ));
 
                 continue;
@@ -666,6 +680,7 @@ class TripExcelExportService
                 $cpC = null;
                 $cpD = null;
                 $checkpointDeliveryLocation = null;
+                $checkpointDeliveryLocationId = null;
 
                 foreach ($checkpoints as $cp) {
                     $type = $cp->getRawOriginal('checkpoint_type') ?? $cp->checkpoint_type?->value;
@@ -677,15 +692,18 @@ class TripExcelExportService
                         $cpC ??= $cp;
                         if ($checkpointDeliveryLocation === null && $cp->deliveryPoint !== null) {
                             $checkpointDeliveryLocation = $cp->deliveryPoint->location?->code;
+                            $checkpointDeliveryLocationId = $cp->deliveryPoint->location_id;
                         }
                     } elseif ($type === 'completed') {
                         $cpD = $cp;
                         if ($checkpointDeliveryLocation === null && $cp->deliveryPoint !== null) {
                             $checkpointDeliveryLocation = $cp->deliveryPoint->location?->code;
+                            $checkpointDeliveryLocationId = $cp->deliveryPoint->location_id;
                         }
                     } elseif ($type === 'end') {
                         if ($checkpointDeliveryLocation === null && $cp->deliveryPoint !== null) {
                             $checkpointDeliveryLocation = $cp->deliveryPoint->location?->code;
+                            $checkpointDeliveryLocationId = $cp->deliveryPoint->location_id;
                         }
                     }
                 }
@@ -709,11 +727,20 @@ class TripExcelExportService
                 $journey = $this->buildJourneyString($order, $trip, relationsLoaded: true);
 
                 // Kho đóng trả hàng
-                $warehouse = $order->orderedDeliveryPoints()->first()?->location?->code
+                $orderedDeliveryPoints = $order->orderedDeliveryPoints();
+                $warehouse = $orderedDeliveryPoints->first()?->location?->code
                     ?? $checkpointDeliveryLocation
                     ?? $trip->endLocation?->code
                     ?? $order->pickupLocation?->code
                     ?? '';
+
+                $fromLocationId = $order->pickup_location_id ?? $trip->start_location_id;
+                $toLocationId = $orderedDeliveryPoints->last()?->location_id
+                    ?? $checkpointDeliveryLocationId
+                    ?? $trip->end_location_id;
+                $orderStandardTravelMinutes = ($fromLocationId !== null && $toLocationId !== null)
+                    ? ($routeTravelBenchmarks["{$fromLocationId}:{$toLocationId}"] ?? null)
+                    : null;
 
                 $serviceType = $order->type === OrderType::Hhhk ? 'HHHK' : 'Hàng ngoài';
 
@@ -744,6 +771,7 @@ class TripExcelExportService
                     chargeableWeight: (float) ($order->chargeable_weight ?? 0),
                     driverKmSplits: $driverSplits,
                     swapTimeline: $swapTimeline,
+                    standardTravelMinutes: $orderStandardTravelMinutes,
                 ));
             }
         }
@@ -767,6 +795,7 @@ class TripExcelExportService
      *     raw_time_loading: ?int,
      *     raw_time_unloading: ?int,
      *     loading_intervals: list<array{0: Carbon, 1: Carbon}>,
+     *     travel_intervals: list<array{0: Carbon, 1: Carbon}>,
      *     unloading_intervals: list<array{0: Carbon, 1: Carbon}>
      * }
      */
@@ -805,6 +834,7 @@ class TripExcelExportService
 
                 $totalTravel = 0;
                 $hasTravel = false;
+                $travelIntervals = [];
                 $totalUnloading = 0;
                 $rawTotalUnloading = 0;
                 $hasUnloading = false;
@@ -821,6 +851,7 @@ class TripExcelExportService
                         if ($cursor) {
                             if ($dpC->gt($cursor)) {
                                 $totalTravel += TripSwapTimelineService::subtractGaps($cursor, $dpC, $unmannedGaps) ?? 0;
+                                $travelIntervals[] = [$cursor, $dpC];
                             }
                             $hasTravel = true;
                         }
@@ -876,6 +907,7 @@ class TripExcelExportService
                     'raw_time_loading' => $rawTime1,
                     'raw_time_unloading' => $hasUnloading ? $rawTotalUnloading : null,
                     'loading_intervals' => $loadingIntervals,
+                    'travel_intervals' => $travelIntervals,
                     'unloading_intervals' => $unloadingIntervals,
                 ];
             }
@@ -884,6 +916,7 @@ class TripExcelExportService
         $time2 = ($mB && $mC)
             ? ($mC->gte($mB) ? TripSwapTimelineService::subtractGaps($mB, $mC, $unmannedGaps) : (int) abs($mC->diffInMinutes($mB)))
             : null;
+        $travelIntervals = ($mB && $mC && $mC->gt($mB)) ? [[$mB, $mC]] : [];
         $rawTime3 = ($mC && $mD) ? (int) abs($mD->diffInMinutes($mC)) : null;
         $time3 = ($mC && $mD)
             ? ($mD->gte($mC) ? TripSwapTimelineService::subtractGaps($mC, $mD, $unmannedGaps) : (int) abs($mD->diffInMinutes($mC)))
@@ -915,6 +948,7 @@ class TripExcelExportService
             'raw_time_loading' => $rawTime1,
             'raw_time_unloading' => $rawTime3,
             'loading_intervals' => $loadingIntervals,
+            'travel_intervals' => $travelIntervals,
             'unloading_intervals' => $unloadingIntervals,
         ];
     }
@@ -994,6 +1028,7 @@ class TripExcelExportService
         float $chargeableWeight,
         array $driverKmSplits = [],
         ?array $swapTimeline = null,
+        ?int $standardTravelMinutes = null,
     ): array {
         $ownerLabel = match ($vehicleOwner) {
             'company', VehicleOwnerType::Company->value => 'Xe công ty',
@@ -1022,17 +1057,27 @@ class TripExcelExportService
         $unmannedGaps = $swapTimeline['unmanned_gaps'] ?? [];
         $durations = $this->tripDurations($timeA, $timeB, $timeC, $timeD, $order, $trip, $unmannedGaps);
         $loadingIntervals = $durations['loading_intervals'];
+        $travelIntervals = $durations['travel_intervals'];
         $unloadingIntervals = $durations['unloading_intervals'];
-        unset($durations['loading_intervals'], $durations['unloading_intervals']);
+        unset($durations['loading_intervals'], $durations['travel_intervals'], $durations['unloading_intervals']);
 
-        $waitingMinutes = ($durations['time_loading'] !== null || $durations['time_unloading'] !== null)
-            ? (($durations['time_loading'] ?? 0) + ($durations['time_unloading'] ?? 0))
+        $actualTravel = $durations['time_travel'];
+        $timeMoving = $actualTravel === null
+            ? null
+            : ($standardTravelMinutes !== null ? min($standardTravelMinutes, $actualTravel) : $actualTravel);
+        $timeWarehouseEntry = $actualTravel === null
+            ? null
+            : max(0, $actualTravel - $timeMoving);
+
+        $waitingMinutes = ($durations['time_loading'] !== null || $durations['time_travel'] !== null || $durations['time_unloading'] !== null)
+            ? (($durations['time_loading'] ?? 0) + ($durations['time_travel'] ?? 0) + ($durations['time_unloading'] ?? 0))
             : null;
         $wholeTripWait = TripSwapTimelineService::driverWaitingMinutes(
             ['start_at' => null, 'end_at' => null],
             $loadingIntervals,
             $unloadingIntervals,
             $unmannedGaps,
+            $travelIntervals,
         );
         $waitingDetail = $wholeTripWait['detail'];
 
@@ -1048,6 +1093,7 @@ class TripExcelExportService
                     $loadingIntervals,
                     $unloadingIntervals,
                     $unmannedGaps,
+                    $travelIntervals,
                 );
 
                 $startedAt = $idx === 0 ? $timeA : ($window['start_at'] ?? null);
@@ -1056,6 +1102,7 @@ class TripExcelExportService
                 $driverKmSplits[$idx]['started_at'] = $startedAt?->toDateTimeString();
                 $driverKmSplits[$idx]['ended_at'] = $endedAt?->toDateTimeString();
                 $driverKmSplits[$idx]['waiting_loading_minutes'] = $wait['loading'];
+                $driverKmSplits[$idx]['waiting_travel_minutes'] = $wait['travel'];
                 $driverKmSplits[$idx]['waiting_unloading_minutes'] = $wait['unloading'];
                 $driverKmSplits[$idx]['waiting_minutes'] = $wait['total'];
                 $driverKmSplits[$idx]['waiting_detail'] = $wait['detail'];
@@ -1079,6 +1126,8 @@ class TripExcelExportService
             'time_c' => $timeC,
             'time_d' => $timeD,
             ...$durations,
+            'time_moving' => $timeMoving,
+            'time_warehouse_entry' => $timeWarehouseEntry,
             'waiting_minutes' => $waitingMinutes,
             'waiting_detail' => $waitingDetail,
             'swap_gap_minutes' => (int) ($swapTimeline['total_gap_minutes'] ?? 0),
@@ -1245,18 +1294,26 @@ class TripExcelExportService
         $sheet->setCellValue("H{$row}", $timeC ? $timeC->format('d/m/Y H:i') : '');
         $sheet->setCellValue("I{$row}", $timeD ? $timeD->format('d/m/Y H:i') : '');
 
-        $sheet->setCellValue("J{$row}", $this->formatDurationCell($data['time_loading'] !== null ? (int) $data['time_loading'] : null));
-        $sheet->setCellValue("K{$row}", $this->formatDurationCell($data['time_travel'] !== null ? (int) $data['time_travel'] : null));
-        $sheet->setCellValue("L{$row}", $this->formatDurationCell($data['time_unloading'] !== null ? (int) $data['time_unloading'] : null));
-        $sheet->setCellValue("M{$row}", ($data['time_waiting_22h'] ?? 0) > 0 ? (int) $data['time_waiting_22h'] : 0);
-        $sheet->setCellValue("N{$row}", $this->formatDurationCell($data['time_total_trip'] !== null ? (int) $data['time_total_trip'] : null));
+        $movingMinutes = array_key_exists('time_moving', $data)
+            ? ($data['time_moving'] !== null ? (int) $data['time_moving'] : null)
+            : ($data['time_travel'] !== null ? (int) $data['time_travel'] : null);
+        $warehouseEntryMinutes = array_key_exists('time_warehouse_entry', $data)
+            ? ($data['time_warehouse_entry'] !== null ? (int) $data['time_warehouse_entry'] : null)
+            : ($data['time_travel'] !== null ? 0 : null);
 
-        $sheet->setCellValue("O{$row}", $data['customer'] ?? '');
-        $sheet->setCellValue("P{$row}", $this->resolveSummaryCargoWarehouse((string) ($data['warehouse'] ?? ''), $rawJourney));
-        $sheet->setCellValue("Q{$row}", $data['vehicle_owner'] ?? '');
-        $sheet->setCellValue("R{$row}", $data['vehicle_type'] ?? '');
-        $sheet->setCellValue("S{$row}", $data['note'] ?? '');
-        $sheet->setCellValue("T{$row}", ($data['is_return_trip'] ?? false) ? 'Hàng quay đầu' : '');
+        $sheet->setCellValue("J{$row}", $this->formatDurationCell($data['time_loading'] !== null ? (int) $data['time_loading'] : null));
+        $sheet->setCellValue("K{$row}", $this->formatDurationCell($movingMinutes));
+        $sheet->setCellValue("L{$row}", $this->formatDurationCell($warehouseEntryMinutes));
+        $sheet->setCellValue("M{$row}", $this->formatDurationCell($data['time_unloading'] !== null ? (int) $data['time_unloading'] : null));
+        $sheet->setCellValue("N{$row}", ($data['time_waiting_22h'] ?? 0) > 0 ? (int) $data['time_waiting_22h'] : 0);
+        $sheet->setCellValue("O{$row}", $this->formatDurationCell($data['time_total_trip'] !== null ? (int) $data['time_total_trip'] : null));
+
+        $sheet->setCellValue("P{$row}", $data['customer'] ?? '');
+        $sheet->setCellValue("Q{$row}", $this->resolveSummaryCargoWarehouse((string) ($data['warehouse'] ?? ''), $rawJourney));
+        $sheet->setCellValue("R{$row}", $data['vehicle_owner'] ?? '');
+        $sheet->setCellValue("S{$row}", $data['vehicle_type'] ?? '');
+        $sheet->setCellValue("T{$row}", $data['note'] ?? '');
+        $sheet->setCellValue("U{$row}", ($data['is_return_trip'] ?? false) ? 'Hàng quay đầu' : '');
 
         $splits = is_array($data['driver_km_splits'] ?? null) ? $data['driver_km_splits'] : [];
         $hasSwap = count($splits) >= 2;
@@ -1275,8 +1332,8 @@ class TripExcelExportService
             $primaryDriverName = $data['driver_name'] ?? '';
             $primaryKmLoaded = (float) ($data['km_loaded'] ?? 0);
             $primaryKmEmpty = (float) ($data['km_empty'] ?? 0);
-            $fallbackWait = ($data['time_loading'] !== null || $data['time_unloading'] !== null)
-                ? ((int) ($data['time_loading'] ?? 0) + (int) ($data['time_unloading'] ?? 0))
+            $fallbackWait = ($data['time_loading'] !== null || $data['time_travel'] !== null || $data['time_unloading'] !== null)
+                ? ((int) ($data['time_loading'] ?? 0) + (int) ($data['time_travel'] ?? 0) + (int) ($data['time_unloading'] ?? 0))
                 : null;
             $primaryWaiting = array_key_exists('waiting_minutes', $data)
                 ? ($data['waiting_minutes'] !== null ? (int) $data['waiting_minutes'] : null)
@@ -1286,21 +1343,21 @@ class TripExcelExportService
             $extraSplits = [];
         }
 
-        $sheet->setCellValue("U{$row}", ($data['pcs'] ?? 0) > 0 ? $data['pcs'] : '');
-        $sheet->setCellValue("V{$row}", ($data['gw'] ?? 0) > 0 ? $data['gw'] : '');
-        $sheet->setCellValue("W{$row}", $data['cargo_type'] ?? '');
-        $sheet->setCellValue("X{$row}", ($data['chargeable_weight'] ?? 0) > 0 ? $data['chargeable_weight'] : '');
-        $sheet->setCellValue("Y{$row}", $data['area'] ?? '');
+        $sheet->setCellValue("V{$row}", ($data['pcs'] ?? 0) > 0 ? $data['pcs'] : '');
+        $sheet->setCellValue("W{$row}", ($data['gw'] ?? 0) > 0 ? $data['gw'] : '');
+        $sheet->setCellValue("X{$row}", $data['cargo_type'] ?? '');
+        $sheet->setCellValue("Y{$row}", ($data['chargeable_weight'] ?? 0) > 0 ? $data['chargeable_weight'] : '');
+        $sheet->setCellValue("Z{$row}", $data['area'] ?? '');
 
-        $sheet->setCellValue("Z{$row}", $primaryDriverName);
-        $sheet->setCellValue("AA{$row}", $primaryKmLoaded > 0 ? $primaryKmLoaded : 0);
-        $sheet->setCellValue("AB{$row}", $primaryKmEmpty > 0 ? $primaryKmEmpty : 0);
-        $sheet->setCellValue("AC{$row}", $this->formatDurationCell($primaryWaiting));
-        $sheet->setCellValue("AD{$row}", $primaryWaitingDetail);
-        $sheet->setCellValue("AE{$row}", $firstSwapTime);
+        $sheet->setCellValue("AA{$row}", $primaryDriverName);
+        $sheet->setCellValue("AB{$row}", $primaryKmLoaded > 0 ? $primaryKmLoaded : 0);
+        $sheet->setCellValue("AC{$row}", $primaryKmEmpty > 0 ? $primaryKmEmpty : 0);
+        $sheet->setCellValue("AD{$row}", $this->formatDurationCell($primaryWaiting));
+        $sheet->setCellValue("AE{$row}", $primaryWaitingDetail);
+        $sheet->setCellValue("AF{$row}", $firstSwapTime);
 
         for ($slot = 0; $slot < $maxSwapDrivers; $slot++) {
-            $baseColIdx = 32 + ($slot * 7);
+            $baseColIdx = 33 + ($slot * 7);
             $nameCol = Coordinate::stringFromColumnIndex($baseColIdx);
             $loadedCol = Coordinate::stringFromColumnIndex($baseColIdx + 1);
             $emptyCol = Coordinate::stringFromColumnIndex($baseColIdx + 2);
@@ -1322,23 +1379,23 @@ class TripExcelExportService
         }
 
         if ($includeStatusColumn) {
-            $statusCol = Coordinate::stringFromColumnIndex(32 + ($maxSwapDrivers * 7));
+            $statusCol = Coordinate::stringFromColumnIndex(33 + ($maxSwapDrivers * 7));
             $sheet->setCellValue("{$statusCol}{$row}", $data['trip_status'] ?? '');
             $sheet->getStyle("{$statusCol}{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
         }
 
         // Căn giữa các cột mã, ngày, BSX, thời gian
         $sheet->getStyle("A{$row}:D{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
-        $sheet->getStyle("F{$row}:N{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
-        $sheet->getStyle("Q{$row}:R{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
-        $sheet->getStyle("T{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
-        $sheet->getStyle("U{$row}:V{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
-        $sheet->getStyle("W{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
-        $sheet->getStyle("X{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
-        $sheet->getStyle("Y{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
-        $sheet->getStyle("AA{$row}:AB{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
-        $sheet->getStyle("AC{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
-        $sheet->getStyle("AE{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+        $sheet->getStyle("F{$row}:O{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+        $sheet->getStyle("R{$row}:S{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+        $sheet->getStyle("U{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+        $sheet->getStyle("V{$row}:W{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
+        $sheet->getStyle("X{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+        $sheet->getStyle("Y{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
+        $sheet->getStyle("Z{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+        $sheet->getStyle("AB{$row}:AC{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
+        $sheet->getStyle("AD{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+        $sheet->getStyle("AF{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
     }
 
     /**

@@ -358,3 +358,39 @@ test('billing statement prefers location statement_address over map address', fu
     expect((string) $sheet->getCell('D13')->getValue())->toContain('Kho ASGL Nội Bài (Bảng kê)')
         ->and((string) $sheet->getCell('E13')->getValue())->toContain('SEVT Thái Nguyên (Bảng kê)');
 });
+
+test('billing statement computes billable loading and unloading waits from raw durations without subtracting driver swap gaps', function () {
+    \App\Models\WaitingFeeRate::create([
+        'customer_id' => $this->customer->id,
+        'surcharge_type' => '',
+        'waiting_mode' => \App\Models\WaitingFeeRate::MODE_NORMAL,
+        'fee_block_minutes' => 60,
+        'grace_minutes' => 0,
+        'tiers' => [['tonnage' => 1.25, 'fee' => 100_000, 'free_minutes' => 60]],
+    ]);
+
+    $this->charge->update([
+        'surcharge_type' => '',
+        'chargeable_tonnage' => 1.25,
+        'waiting_minutes' => 240,
+        'waiting_fee' => 400_000,
+    ]);
+    $this->charge->recalculateTotals()->save();
+
+    $rows = ($this->page)()->instance()->getAllRows()->map(function (array $row): array {
+        // Giả lập chuyến đảo lái có khoảng trống giao ca: raw_time_unloading = 240', nhưng time_unloading sau trừ gap chỉ còn 100'.
+        $row['time_loading'] = 120;
+        $row['raw_time_loading'] = 120;
+        $row['time_unloading'] = 100;
+        $row['raw_time_unloading'] = 240;
+
+        return $row;
+    });
+
+    $sheet = app(BillingStatementExporter::class)->build($rows, $this->customer, 'ALSB')['spreadsheet']->getActiveSheet();
+
+    // ALSB template: N = TG chờ đóng (120-60 = 60' = 1h), O = TG chờ hạ (240-60 = 180' = 3h), P = Tổng (240' = 4h).
+    expect(round((float) $sheet->getCell('N13')->getValue() * 1440))->toBe(60.0)
+        ->and(round((float) $sheet->getCell('O13')->getValue() * 1440))->toBe(180.0)
+        ->and(round((float) $sheet->getCell('P13')->getValue() * 1440))->toBe(240.0);
+});
