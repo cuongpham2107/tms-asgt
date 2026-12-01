@@ -210,6 +210,7 @@ class RolePermissionMatrixSeeder extends Seeder
             'View:TripKmTrendChartWidget',
             'View:TripOperatingTimeChartWidget',
             'View:RentedVehicleTrendChartWidget',
+            'View:HhhkVolumeTrendChartWidget',
             'View:OrderStatusChartWidget',
             'View:VehicleStatusChartWidget',
             'View:OrderAreaChartWidget',
@@ -259,6 +260,7 @@ class RolePermissionMatrixSeeder extends Seeder
                 'View:TripStatisticsReport',
                 'View:TripStatisticsTable',
                 'View:BillingOverviewStatsWidget',
+                'View:ExternalRevenueChartWidget',
                 'View:TopCustomerBillingWidget',
             ],
         );

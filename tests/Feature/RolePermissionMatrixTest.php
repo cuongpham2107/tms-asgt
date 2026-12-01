@@ -23,7 +23,9 @@ use App\Filament\Resources\Trips\TripResource;
 use App\Filament\Resources\VehicleMaintenanceJobs\VehicleMaintenanceJobResource;
 use App\Filament\Widgets\BillingOverviewStatsWidget;
 use App\Filament\Widgets\DispatchActionRequiredWidget;
+use App\Filament\Widgets\ExternalRevenueChartWidget;
 use App\Filament\Widgets\FleetComplianceAlertWidget;
+use App\Filament\Widgets\HhhkVolumeTrendChartWidget;
 use App\Filament\Widgets\OperationsStatsWidget;
 use App\Filament\Widgets\TopCustomerBillingWidget;
 use App\Filament\Widgets\TripStatisticsTable;
@@ -330,30 +332,38 @@ test('dashboard widgets are tailored per role via Shield widget permissions', fu
 
     $this->actingAs($deputy);
     expect(OperationsStatsWidget::canView())->toBeTrue()
+        ->and(HhhkVolumeTrendChartWidget::canView())->toBeTrue()
         ->and(BillingOverviewStatsWidget::canView())->toBeTrue()
+        ->and(ExternalRevenueChartWidget::canView())->toBeTrue()
         ->and(DispatchActionRequiredWidget::canView())->toBeTrue()
         ->and(FleetComplianceAlertWidget::canView())->toBeTrue()
         ->and(TopCustomerBillingWidget::canView())->toBeTrue();
 
     $this->actingAs($billingStaff);
     expect(OperationsStatsWidget::canView())->toBeTrue()
+        ->and(HhhkVolumeTrendChartWidget::canView())->toBeTrue()
         ->and(BillingOverviewStatsWidget::canView())->toBeTrue()
+        ->and(ExternalRevenueChartWidget::canView())->toBeTrue()
         ->and(TopCustomerBillingWidget::canView())->toBeTrue()
         ->and(DispatchActionRequiredWidget::canView())->toBeFalse()
         ->and(FleetComplianceAlertWidget::canView())->toBeFalse();
 
     $this->actingAs($dispatchLead);
     expect(OperationsStatsWidget::canView())->toBeTrue()
+        ->and(HhhkVolumeTrendChartWidget::canView())->toBeTrue()
         ->and(BillingOverviewStatsWidget::canView())->toBeTrue()
+        ->and(ExternalRevenueChartWidget::canView())->toBeTrue()
         ->and(TopCustomerBillingWidget::canView())->toBeTrue()
         ->and(DispatchActionRequiredWidget::canView())->toBeTrue()
         ->and(FleetComplianceAlertWidget::canView())->toBeTrue();
 
     $this->actingAs($dispatchStaff);
     expect(OperationsStatsWidget::canView())->toBeTrue()
+        ->and(HhhkVolumeTrendChartWidget::canView())->toBeTrue()
         ->and(DispatchActionRequiredWidget::canView())->toBeTrue()
         ->and(FleetComplianceAlertWidget::canView())->toBeTrue()
         ->and(BillingOverviewStatsWidget::canView())->toBeFalse()
+        ->and(ExternalRevenueChartWidget::canView())->toBeFalse()
         ->and(TopCustomerBillingWidget::canView())->toBeFalse();
 });
 

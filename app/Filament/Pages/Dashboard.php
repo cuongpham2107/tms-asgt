@@ -4,7 +4,9 @@ namespace App\Filament\Pages;
 
 use App\Filament\Widgets\BillingOverviewStatsWidget;
 use App\Filament\Widgets\DispatchActionRequiredWidget;
+use App\Filament\Widgets\ExternalRevenueChartWidget;
 use App\Filament\Widgets\FleetComplianceAlertWidget;
+use App\Filament\Widgets\HhhkVolumeTrendChartWidget;
 use App\Filament\Widgets\OperationsStatsWidget;
 use App\Filament\Widgets\OrderAreaChartWidget;
 use App\Filament\Widgets\OrderTypeChartWidget;
@@ -29,6 +31,7 @@ class Dashboard extends BaseDashboard
     private const SUMMARY_WIDGETS = [
         OperationsStatsWidget::class,
         BillingOverviewStatsWidget::class,
+        ExternalRevenueChartWidget::class,
         DispatchActionRequiredWidget::class,
         FleetComplianceAlertWidget::class,
     ];
@@ -44,6 +47,7 @@ class Dashboard extends BaseDashboard
         TripKmTrendChartWidget::class,
         TripOperatingTimeChartWidget::class,
         RentedVehicleTrendChartWidget::class,
+        HhhkVolumeTrendChartWidget::class,
     ];
 
     public function getColumns(): int|array
@@ -80,7 +84,7 @@ class Dashboard extends BaseDashboard
                     ->columnSpan(['default' => 'full', 'lg' => 2])
                     ->schema($this->getWidgetsSchemaComponents(self::CHART_WIDGETS)),
                 ...$this->getWidgetsSchemaComponents([VehicleKmOverChartWidget::class]),
-                Grid::make(['default' => 1, 'md' => 2, 'xl' => 3])
+                Grid::make(['default' => 1, 'md' => 2])
                     ->columnSpanFull()
                     ->schema($this->getWidgetsSchemaComponents(self::PERFORMANCE_TREND_WIDGETS)),
                 ...$this->getWidgetsSchemaComponents([TopCustomerBillingWidget::class]),

@@ -9,7 +9,9 @@ use App\Enums\VehicleStatus;
 use App\Enums\VehicleType;
 use App\Filament\Widgets\BillingOverviewStatsWidget;
 use App\Filament\Widgets\DispatchActionRequiredWidget;
+use App\Filament\Widgets\ExternalRevenueChartWidget;
 use App\Filament\Widgets\FleetComplianceAlertWidget;
+use App\Filament\Widgets\HhhkVolumeTrendChartWidget;
 use App\Filament\Widgets\OperationsStatsWidget;
 use App\Filament\Widgets\OrderAreaChartWidget;
 use App\Filament\Widgets\OrderStatusChartWidget;
@@ -234,16 +236,258 @@ test('rented vehicle trend chart splits normal, ANHK, and special rented vehicle
         ->assertHasNoErrors();
 });
 
-test('order type chart widget renders successfully and handles filters', function () {
+test('order type chart widget renders percentage mix and 2-line trends across shift filters', function () {
+    $this->travelTo(Carbon::parse('2026-11-28 15:00:00'));
+
+    $area = Area::create(['code' => 'NBA', 'name' => 'Nội Bài', 'is_active' => true]);
+    $customer = Customer::create(['code' => 'CUST-OT', 'name' => 'Khách Loại Hàng', 'is_active' => true]);
+
+    // 3 đơn HHHK (2 hôm nay, 1 hôm qua) + 1 đơn Hàng ngoài hôm nay => 75% HHHK, 25% Hàng ngoài
+    foreach (['2026-11-28 09:00:00', '2026-11-28 11:00:00', '2026-11-27 10:00:00'] as $idx => $dt) {
+        Order::create([
+            'order_code' => 'ORD-HHHK-'.$idx,
+            'type' => OrderType::Hhhk,
+            'area_id' => $area->id,
+            'customer_id' => $customer->id,
+            'status' => OrderStatus::Completed,
+            'planned_loading_at' => Carbon::parse($dt),
+            'created_by' => auth()->id(),
+        ]);
+    }
+
+    Order::create([
+        'order_code' => 'ORD-EXT-1',
+        'type' => OrderType::External,
+        'area_id' => $area->id,
+        'customer_id' => $customer->id,
+        'status' => OrderStatus::Assigned,
+        'planned_loading_at' => Carbon::parse('2026-11-28 10:00:00'),
+        'created_by' => auth()->id(),
+    ]);
+
+    // Nháp & Đã huỷ phải bị loại trừ
+    Order::create([
+        'order_code' => 'ORD-DRAFT-OT',
+        'type' => OrderType::External,
+        'area_id' => $area->id,
+        'customer_id' => $customer->id,
+        'status' => OrderStatus::Draft,
+        'planned_loading_at' => Carbon::parse('2026-11-28 12:00:00'),
+        'created_by' => auth()->id(),
+    ]);
+    Order::create([
+        'order_code' => 'ORD-CANCEL-OT',
+        'type' => OrderType::Hhhk,
+        'area_id' => $area->id,
+        'customer_id' => $customer->id,
+        'status' => OrderStatus::Cancelled,
+        'planned_loading_at' => Carbon::parse('2026-11-28 12:30:00'),
+        'created_by' => auth()->id(),
+    ]);
+
+    $widget = new OrderTypeChartWidget;
+    $widget->filter = '7days';
+    $data = (fn (): array => $this->getData())->call($widget);
+
+    expect($data['datasets'])->toHaveCount(2)
+        ->and(end($data['datasets'][0]['data']))->toBe(2)
+        ->and(prev($data['datasets'][0]['data']))->toBe(1)
+        ->and(end($data['datasets'][1]['data']))->toBe(1);
+
     Livewire::test(OrderTypeChartWidget::class)
-        ->set('filter', 'today')
         ->assertStatus(200)
-        ->assertHasNoErrors()
-        ->set('filter', 'week')
+        ->assertSee('75%')
+        ->assertSee('25%')
+        ->assertSee('3 đơn')
+        ->assertSee('1 đơn')
+        ->set('filter', '30days')
         ->assertStatus(200)
-        ->assertHasNoErrors()
         ->set('filter', 'month')
         ->assertStatus(200)
+        ->set('filter', 'weekly')
+        ->assertStatus(200)
+        ->set('filter', 'monthly')
+        ->assertStatus(200)
+        ->assertHasNoErrors();
+});
+
+test('hhhk volume trend chart aggregates HHHK total_weight in kg and excludes non-hhhk, draft, and cancelled orders', function () {
+    $this->travelTo(Carbon::parse('2026-11-28 15:00:00'));
+
+    $area = Area::create(['code' => 'NBA', 'name' => 'Nội Bài', 'is_active' => true]);
+    $customer = Customer::create(['code' => 'CUST-VOL', 'name' => 'Khách Sản Lượng', 'is_active' => true]);
+
+    // Tuần hiện tại (bắt đầu từ thứ Hai 23/11/2026 08:00)
+    Order::create([
+        'order_code' => 'ORD-VOL-W0-1',
+        'type' => OrderType::Hhhk,
+        'area_id' => $area->id,
+        'customer_id' => $customer->id,
+        'status' => OrderStatus::Completed,
+        'total_packages' => 10,
+        'total_weight' => 1250.5,
+        'planned_loading_at' => Carbon::parse('2026-11-28 10:00:00'),
+        'created_by' => auth()->id(),
+    ]);
+    Order::create([
+        'order_code' => 'ORD-VOL-W0-2',
+        'type' => OrderType::Hhhk,
+        'area_id' => $area->id,
+        'customer_id' => $customer->id,
+        'status' => OrderStatus::InTransit,
+        'total_packages' => 5,
+        'total_weight' => 749.5,
+        'planned_loading_at' => Carbon::parse('2026-11-25 09:00:00'),
+        'created_by' => auth()->id(),
+    ]);
+
+    // Tuần trước (16/11 - 23/11)
+    Order::create([
+        'order_code' => 'ORD-VOL-W1',
+        'type' => OrderType::Hhhk,
+        'area_id' => $area->id,
+        'customer_id' => $customer->id,
+        'status' => OrderStatus::Completed,
+        'total_packages' => 8,
+        'total_weight' => 1500.0,
+        'planned_loading_at' => Carbon::parse('2026-11-18 11:00:00'),
+        'created_by' => auth()->id(),
+    ]);
+
+    // Hàng ngoài, Nháp, Đã huỷ đều phải bị loại
+    Order::create([
+        'order_code' => 'ORD-VOL-EXT',
+        'type' => OrderType::External,
+        'area_id' => $area->id,
+        'customer_id' => $customer->id,
+        'status' => OrderStatus::Completed,
+        'total_weight' => 9999.0,
+        'planned_loading_at' => Carbon::parse('2026-11-28 10:00:00'),
+        'created_by' => auth()->id(),
+    ]);
+    Order::create([
+        'order_code' => 'ORD-VOL-DRAFT',
+        'type' => OrderType::Hhhk,
+        'area_id' => $area->id,
+        'customer_id' => $customer->id,
+        'status' => OrderStatus::Draft,
+        'total_weight' => 5000.0,
+        'planned_loading_at' => Carbon::parse('2026-11-28 10:00:00'),
+        'created_by' => auth()->id(),
+    ]);
+    Order::create([
+        'order_code' => 'ORD-VOL-CANCEL',
+        'type' => OrderType::Hhhk,
+        'area_id' => $area->id,
+        'customer_id' => $customer->id,
+        'status' => OrderStatus::Cancelled,
+        'total_weight' => 4000.0,
+        'planned_loading_at' => Carbon::parse('2026-11-28 10:00:00'),
+        'created_by' => auth()->id(),
+    ]);
+
+    $widget = new HhhkVolumeTrendChartWidget;
+    expect($widget->filter)->toBe('weekly');
+
+    $data = (fn (): array => $this->getData())->call($widget);
+    expect(end($data['datasets'][0]['data']))->toBe(2000.0)
+        ->and(prev($data['datasets'][0]['data']))->toBe(1500.0);
+
+    Livewire::test(HhhkVolumeTrendChartWidget::class)
+        ->assertStatus(200)
+        ->assertSee('2.000 kg')
+        ->assertSee('3.500 kg')
+        ->assertSee('2/2 đơn đã cập nhật cân')
+        ->set('filter', '7days')
+        ->assertStatus(200)
+        ->set('filter', '30days')
+        ->assertStatus(200)
+        ->set('filter', 'month')
+        ->assertStatus(200)
+        ->set('filter', 'monthly')
+        ->assertStatus(200)
+        ->assertHasNoErrors();
+});
+
+test('external revenue chart compares monthly external freight charges across all period filters including 2-year comparison', function () {
+    $this->travelTo(Carbon::parse('2026-11-28 15:00:00'));
+
+    $area = Area::create(['code' => 'NBA', 'name' => 'Nội Bài', 'is_active' => true]);
+    $customer = Customer::create(['code' => 'CUST-REV', 'name' => 'Khách Cước Ngoài', 'is_active' => true]);
+
+    $makeChargedOrder = function (string $code, OrderType $type, OrderStatus $status, string $dt, float $total) use ($area, $customer): void {
+        $order = Order::create([
+            'order_code' => $code,
+            'type' => $type,
+            'area_id' => $area->id,
+            'customer_id' => $customer->id,
+            'status' => $status,
+            'planned_loading_at' => Carbon::parse($dt),
+            'created_by' => auth()->id(),
+        ]);
+
+        OrderCharge::create([
+            'order_id' => $order->id,
+            'customer_id' => $customer->id,
+            'base_price' => $total,
+            'total' => $total,
+        ]);
+    };
+
+    // Tháng 09/2026, 10/2026, 11/2026 và 11/2025
+    $makeChargedOrder('ORD-REV-2609', OrderType::External, OrderStatus::Completed, '2026-09-15 10:00:00', 1_000_000);
+    $makeChargedOrder('ORD-REV-2610', OrderType::External, OrderStatus::Completed, '2026-10-12 14:00:00', 2_000_000);
+    $makeChargedOrder('ORD-REV-2611A', OrderType::External, OrderStatus::Completed, '2026-11-10 09:00:00', 1_500_000);
+    $makeChargedOrder('ORD-REV-2611B', OrderType::External, OrderStatus::Completed, '2026-11-28 10:00:00', 2_000_000);
+    $makeChargedOrder('ORD-REV-2511', OrderType::External, OrderStatus::Completed, '2025-11-20 11:00:00', 1_800_000);
+
+    // Đơn Hàng ngoài bị huỷ và đơn HHHK không được tính vào cước Hàng ngoài
+    $makeChargedOrder('ORD-REV-CANCEL', OrderType::External, OrderStatus::Cancelled, '2026-11-28 11:00:00', 9_000_000);
+    $makeChargedOrder('ORD-REV-HHHK', OrderType::Hhhk, OrderStatus::Completed, '2026-11-28 11:00:00', 8_000_000);
+
+    $widget = new ExternalRevenueChartWidget;
+    expect($widget->filter)->toBe('3months');
+
+    $data3m = (fn (): array => $this->getData())->call($widget);
+    expect($data3m['labels'])->toBe(['T09/2026', 'T10/2026', 'T11/2026'])
+        ->and($data3m['datasets'][0]['data'])->toBe([1_000_000.0, 2_000_000.0, 3_500_000.0]);
+
+    $widget->filter = '1month';
+    $data1m = (fn (): array => $this->getData())->call($widget);
+    expect($data1m['labels'])->toHaveCount(30)
+        ->and(array_sum($data1m['datasets'][0]['data']))->toBe(3_500_000.0);
+
+    $widget->filter = '6months';
+    $data6m = (fn (): array => $this->getData())->call($widget);
+    expect($data6m['labels'])->toHaveCount(6);
+
+    $widget->filter = '1year';
+    $data1y = (fn (): array => $this->getData())->call($widget);
+    expect($data1y['labels'])->toHaveCount(12);
+
+    $widget->filter = 'compare_2years';
+    $data2y = (fn (): array => $this->getData())->call($widget);
+    expect($data2y['labels'])->toBe(['T01', 'T02', 'T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12'])
+        ->and($data2y['datasets'])->toHaveCount(2)
+        ->and($data2y['datasets'][0]['label'])->toBe('Năm 2025')
+        ->and($data2y['datasets'][1]['label'])->toBe('Năm 2026')
+        ->and($data2y['datasets'][0]['data'][10])->toBe(1_800_000.0)
+        ->and($data2y['datasets'][1]['data'][10])->toBe(3_500_000.0);
+
+    Livewire::test(ExternalRevenueChartWidget::class)
+        ->assertStatus(200)
+        ->assertSee('3.500.000 đ')
+        ->assertSee('6.500.000 đ')
+        ->set('filter', '1month')
+        ->assertStatus(200)
+        ->set('filter', '6months')
+        ->assertStatus(200)
+        ->set('filter', '1year')
+        ->assertStatus(200)
+        ->set('filter', 'compare_2years')
+        ->assertStatus(200)
+        ->assertSee('Năm 2026')
+        ->assertSee('Năm 2025')
         ->assertHasNoErrors();
 });
 
