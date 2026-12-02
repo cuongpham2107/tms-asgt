@@ -46,7 +46,7 @@ class VehicleStatusChartWidget extends Widget
                 return null;
             }
 
-            return VehicleDispatchBoard::getLatestCompletedTripInShift($vehicle) !== null ? 'ready' : 'idle';
+            return VehicleDispatchBoard::isReadyInShift($vehicle) ? 'ready' : 'idle';
         }
 
         if ($trip->isPaused()) {

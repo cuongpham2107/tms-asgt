@@ -36,6 +36,7 @@ use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 use Livewire\Attributes\On;
 use Livewire\Attributes\Url;
 use UnitEnum;
@@ -77,6 +78,9 @@ class VehicleDispatchBoard extends Page implements HasTable
 
     #[Url]
     public string $dutyStationFilter = 'all';
+
+    #[Url]
+    public string $dutySearch = '';
 
     #[Url]
     public ?string $dutySortBy = null; // trip_count, km_loaded, km_empty, total_km
@@ -707,6 +711,16 @@ class VehicleDispatchBoard extends Page implements HasTable
             ->first();
     }
 
+    /**
+     * Xe đang rảnh (không có chuyến hoạt động) nhưng đã sẵn sàng nhận lệnh trong ca hiện tại:
+     * hoặc đã hoàn thành ít nhất 1 chuyến trong ca, hoặc đã có tài xế chọn xe này khi vào ca trên app.
+     */
+    public static function isReadyInShift(Vehicle $record): bool
+    {
+        return self::getLatestCompletedTripInShift($record) !== null
+            || self::getSelectedShiftDriver($record) !== null;
+    }
+
     public static function getTripStatusLabel(Vehicle $record): string
     {
         $activeTrip = $record->active_trip;
@@ -719,7 +733,7 @@ class VehicleDispatchBoard extends Page implements HasTable
                 return 'Bảo dưỡng';
             }
 
-            if (self::getLatestCompletedTripInShift($record) !== null) {
+            if (self::isReadyInShift($record)) {
                 return 'Sẵn sàng';
             }
 
@@ -782,7 +796,7 @@ class VehicleDispatchBoard extends Page implements HasTable
                 return 'danger';
             }
 
-            if (self::getLatestCompletedTripInShift($record) !== null) {
+            if (self::isReadyInShift($record)) {
                 return 'success';
             }
 
@@ -807,7 +821,7 @@ class VehicleDispatchBoard extends Page implements HasTable
             if ($record->status === VehicleStatus::Bdsc) {
                 return 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-200 font-semibold';
             }
-            if (self::getLatestCompletedTripInShift($record) !== null) {
+            if (self::isReadyInShift($record)) {
                 return 'text-emerald-600 dark:text-emerald-400 font-bold';
             }
 
@@ -2165,6 +2179,27 @@ class VehicleDispatchBoard extends Page implements HasTable
 
             return $driver;
         });
+
+        $needle = trim($this->dutySearch);
+        if ($needle !== '') {
+            $needleLower = mb_strtolower($needle);
+            $needleAscii = mb_strtolower(Str::ascii($needle));
+
+            $rows = $rows->filter(function (User $driver) use ($needleLower, $needleAscii): bool {
+                $haystack = implode(' ', array_filter([
+                    (string) $driver->name,
+                    (string) ($driver->employee_code ?? ''),
+                    (string) ($driver->phone ?? ''),
+                    (string) ($driver->plate ?? ''),
+                    (string) ($driver->shift_vehicle_plate ?? ''),
+                    (string) ($driver->station_display ?? ''),
+                    (string) ($driver->shift_label ?? ''),
+                ]));
+
+                return str_contains(mb_strtolower($haystack), $needleLower)
+                    || str_contains(mb_strtolower(Str::ascii($haystack)), $needleAscii);
+            })->values();
+        }
 
         if (in_array($this->dutySortBy, ['trip_count', 'km_loaded', 'km_empty', 'total_km'], true)) {
             $col = $this->dutySortBy;

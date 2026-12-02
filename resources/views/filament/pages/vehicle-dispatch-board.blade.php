@@ -89,8 +89,34 @@
         @endphp
 
         <div class="space-y-4">
-            {{-- Bộ lọc Điểm trực --}}
+            {{-- Ô tìm kiếm + Bộ lọc Điểm trực --}}
             <div class="flex flex-wrap items-center gap-2">
+                <div class="w-64">
+                    <x-filament::input.wrapper prefix-icon="heroicon-m-magnifying-glass">
+                        <input
+                            type="text"
+                            wire:model.live.debounce.300ms="dutySearch"
+                            class="fi-input block w-full border-none bg-transparent py-1.5 ps-0 text-xs text-gray-950 placeholder-gray-400 focus:outline-none focus:ring-0 dark:text-white dark:placeholder-gray-500"
+                            placeholder="Tìm tên lái xe, BSX, SĐT..."
+                        />
+
+                        @if (trim($dutySearch) !== '')
+                            <x-slot name="suffix">
+                                <button
+                                    type="button"
+                                    wire:click="$set('dutySearch', '')"
+                                    class="text-gray-400 hover:text-rose-600 p-0.5 transition cursor-pointer"
+                                    title="Xóa tìm kiếm"
+                                >
+                                    <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                                    </svg>
+                                </button>
+                            </x-slot>
+                        @endif
+                    </x-filament::input.wrapper>
+                </div>
+
                 <button
                     type="button"
                     wire:click="filterDutyStation('all')"
@@ -215,7 +241,7 @@
                             @empty
                                 <tr>
                                     <td colspan="12" class="py-8 text-center text-gray-500 italic">
-                                        Không có lái xe nào đang trong ca trực.
+                                        {{ trim($dutySearch) !== '' ? 'Không tìm thấy lái xe phù hợp với từ khóa.' : 'Không có lái xe nào đang trong ca trực.' }}
                                     </td>
                                 </tr>
                             @endforelse

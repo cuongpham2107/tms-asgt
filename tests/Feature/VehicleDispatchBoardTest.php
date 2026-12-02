@@ -2111,7 +2111,11 @@ test('getDriverName and getDriverStation fall back to open shift vehicle when ve
 
     expect(VehicleDispatchBoard::getDriverName($vehicle))->toBe('Lái Xe Chọn Khi Vào Ca')
         ->and(VehicleDispatchBoard::getDriverStation($vehicle))->toBe('NB')
-        ->and(VehicleDispatchBoard::getShiftLabel($vehicle))->toBe('X');
+        ->and(VehicleDispatchBoard::getShiftLabel($vehicle))->toBe('X')
+        ->and(VehicleDispatchBoard::getTripStatusLabel($vehicle))->toBe('Sẵn sàng')
+        ->and(VehicleDispatchBoard::getStatusBadgeColor($vehicle))->toBe('success')
+        ->and(VehicleDispatchBoard::getTripStatusBadgeClass($vehicle))->toContain('text-emerald-600', 'font-bold')
+        ->and(\App\Filament\Widgets\VehicleStatusChartWidget::statusKey($vehicle))->toBe('ready');
 });
 
 test('vehicle freezeActiveTrip resets when trips relation is reloaded', function () {
