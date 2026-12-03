@@ -21,8 +21,9 @@ import { useAuth } from "../lib/auth";
 import { useLoading } from "../lib/loading";
 import { api, type GeofenceError } from "../lib/api";
 import GeofenceBlockedModal from "./GeofenceBlockedModal";
+import KmConfirmModal, { resolvePreviousKm } from "./KmConfirmModal";
 import CheckpointTimeline, { cpInfo } from "./CheckpointTimeline";
-import { showAlert, showConfirm } from "../lib/alert";
+import { showAlert } from "../lib/alert";
 import { useRefreshOnNotification } from "../lib/notifications";
 import { logUiEvent } from "../lib/ui-debug";
 import * as ImagePicker from "expo-image-picker";
@@ -95,7 +96,7 @@ const formatDateTimeHM = (val: string | null | undefined) => {
     return `${pad(d.getHours())}:${pad(d.getMinutes())} ${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
 };
 
-import { formatKmInput } from "../lib/format";
+import { formatKmInput, parseKmInput } from "../lib/format";
 export { formatKmInput };
 
 interface OrderPanelProps {
@@ -111,10 +112,23 @@ interface OrderPanelProps {
     beforeForm?: React.ReactNode;
     /** Thông báo lại số Km tài xế đang nhập để màn cha đồng bộ khi mở popup bàn giao / kết thúc */
     onKmChange?: (km: string) => void;
+    /** Toàn bộ checkpoint của chuyến (bao gồm mốc cấp chuyến như started / driver_swap) để tính Km mốc trước */
+    tripCheckpoints?: any[];
+    /** Km bắt đầu của chuyến (fallback khi chưa có checkpoint nào ghi nhận Km) */
+    tripStartKm?: number | null;
 }
 
 /** Thông tin đơn + các bước chốt mốc (lấy hàng → giao hàng → kết thúc) + lịch sử chốt chặng. */
-export default function OrderPanel({ order, embedded = false, reloadToken = 0, onChanged, beforeForm, onKmChange }: OrderPanelProps) {
+export default function OrderPanel({
+    order,
+    embedded = false,
+    reloadToken = 0,
+    onChanged,
+    beforeForm,
+    onKmChange,
+    tripCheckpoints,
+    tripStartKm = null,
+}: OrderPanelProps) {
     const { token, shift, setShift } = useAuth();
     const { showLoading, hideLoading } = useLoading();
     const isSwapped = order?.is_swapped || false;
@@ -146,6 +160,14 @@ export default function OrderPanel({ order, embedded = false, reloadToken = 0, o
     // Photo capture
     const [photos, setPhotos] = useState<string[]>([]);
     const [geofenceBlock, setGeofenceBlock] = useState<{ error: GeofenceError; type: string } | null>(null);
+    const [pendingConfirm, setPendingConfirm] = useState<{
+        type: string;
+        label: string;
+        enteredKm: number | null;
+        previousKm: number | null;
+        previousKmLabel: string;
+        confirmColor: string;
+    } | null>(null);
 
     const kmInputRef = useRef<TextInput>(null);
     const kmFocusState = useRef<{ active: boolean; at: number; retries: number }>({
@@ -587,6 +609,7 @@ export default function OrderPanel({ order, embedded = false, reloadToken = 0, o
 
     function confirmSubmitCheckpoint(type: string, actionLabel?: string) {
         suppressRefocus.current = true;
+        Keyboard.dismiss();
         if (!tripId || !token || !d.id || loading) return;
         if (
             !km &&
@@ -598,14 +621,33 @@ export default function OrderPanel({ order, embedded = false, reloadToken = 0, o
             return;
         }
         const label = actionLabel || cpInfo[type]?.label || type;
-        const kmLine = km ? `\nSố Km: ${formatKmInput(km)} km` : "";
-        showConfirm(
-            "Xác nhận chốt chặng",
-            `Bạn có chắc chắn muốn cập nhật trạng thái "${label}"?${kmLine}`,
-            () => {
-                submitCheckpoint(type);
-            },
-        );
+        const enteredVal = km ? parseKmInput(km) : 0;
+        const mergedCheckpoints = (() => {
+            const all = [...(tripCheckpoints || []), ...(checkpoints || [])];
+            const seen = new Set<string | number>();
+            return all.filter((cp) => {
+                if (!cp) return false;
+                if (cp.id != null) {
+                    if (seen.has(cp.id)) return false;
+                    seen.add(cp.id);
+                }
+                return true;
+            });
+        })();
+        const prev = resolvePreviousKm({
+            checkpoints: mergedCheckpoints,
+            startKm: tripStartKm ?? d.trip?.start_km ?? null,
+            vehicleKm,
+        });
+
+        setPendingConfirm({
+            type,
+            label,
+            enteredKm: enteredVal > 0 ? enteredVal : null,
+            previousKm: prev.km,
+            previousKmLabel: prev.label,
+            confirmColor: cpInfo[type]?.color || "#4F46E5",
+        });
     }
 
     async function submitCheckpoint(type: string) {
@@ -1628,6 +1670,22 @@ export default function OrderPanel({ order, embedded = false, reloadToken = 0, o
 
                 {!embedded && <View style={{ height: 40 }} />}
             </Scroll>
+            <KmConfirmModal
+                visible={!!pendingConfirm}
+                title="Xác nhận chốt chặng"
+                actionLabel={pendingConfirm?.label ?? ""}
+                enteredKm={pendingConfirm?.enteredKm ?? null}
+                previousKm={pendingConfirm?.previousKm ?? null}
+                previousKmLabel={pendingConfirm?.previousKmLabel}
+                confirmColor={pendingConfirm?.confirmColor}
+                loading={loading}
+                onCancel={() => setPendingConfirm(null)}
+                onConfirm={() => {
+                    const type = pendingConfirm?.type;
+                    setPendingConfirm(null);
+                    if (type) submitCheckpoint(type);
+                }}
+            />
             <GeofenceBlockedModal
                 error={geofenceBlock?.error ?? null}
                 onClose={() => setGeofenceBlock(null)}

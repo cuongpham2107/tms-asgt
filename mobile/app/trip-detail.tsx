@@ -20,9 +20,13 @@ import { useAuth } from "../src/lib/auth";
 import { useLoading } from "../src/lib/loading";
 import { api, type GeofenceError } from "../src/lib/api";
 import GeofenceBlockedModal from "../src/components/GeofenceBlockedModal";
+import KmConfirmModal, {
+    KmDeltaCallout,
+    resolvePreviousKm,
+} from "../src/components/KmConfirmModal";
 import CheckpointTimeline from "../src/components/CheckpointTimeline";
 import OrderPanel from "../src/components/OrderPanel";
-import { showAlert, showConfirm, showDestructiveConfirm } from "../src/lib/alert";
+import { showAlert, showConfirm } from "../src/lib/alert";
 import { clearNotificationBadge, useRefreshOnNotification } from "../src/lib/notifications";
 import { formatKmInput, parseKmInput } from "../src/lib/format";
 import { Ionicons } from "@expo/vector-icons";
@@ -536,49 +540,130 @@ export default function TripDetailScreen() {
         );
     };
 
+    const [pendingKmConfirm, setPendingKmConfirm] = useState<{
+        kind: "start_return" | "complete_return";
+        title: string;
+        actionLabel: string;
+        enteredKm: number;
+        previousKm: number | null;
+        previousKmLabel: string;
+        confirmText: string;
+        confirmColor: string;
+    } | null>(null);
+
+    const doStartReturn = async (sKm: number) => {
+        if (!tripId || !token) return;
+        setStarting(true);
+        showLoading();
+        try {
+            const cps = detail?.checkpoints || [];
+            const startedCp = cps.find(
+                (cp: any) => cp.checkpoint_type === "started",
+            );
+            if (startedCp) {
+                await api.trips.checkpoint(
+                    String(tripId),
+                    {
+                        checkpoint_type: "started",
+                        km_reading: sKm,
+                        occurred_at: startedCp.occurred_at,
+                    },
+                    token,
+                );
+            }
+            setReturnStarted(true);
+            showAlert("Thành công", "Đã ghi nhận Km bắt đầu");
+            await load();
+        } catch (e: any) {
+            showAlert("Lỗi", e.message);
+        } finally {
+            setStarting(false);
+            hideLoading();
+        }
+    };
+
     const handleStartReturn = () => {
+        Keyboard.dismiss();
         const sKm = parseKmInput(startKmInput);
         if (!sKm) {
             showAlert("Thiếu", "Nhập Km bắt đầu");
             return;
         }
         if (!tripId || !token || starting) return;
-        showConfirm(
-            "Xác nhận bắt đầu chuyến",
-            `Bạn có chắc chắn muốn bắt đầu chuyến quay đầu?\nKm bắt đầu: ${formatKmInput(startKmInput)} km`,
-            async () => {
-                setStarting(true);
-                showLoading();
-                try {
-                    const cps = detail?.checkpoints || [];
-                    const startedCp = cps.find(
-                        (cp: any) => cp.checkpoint_type === "started",
-                    );
-                    if (startedCp) {
-                        await api.trips.checkpoint(
-                            String(tripId),
-                            {
-                                checkpoint_type: "started",
-                                km_reading: sKm,
-                                occurred_at: startedCp.occurred_at,
-                            },
-                            token,
-                        );
+        const prev = resolvePreviousKm({
+            checkpoints: detail?.checkpoints || trip?.checkpoints || [],
+            startKm: null,
+            vehicleKm,
+        });
+        setPendingKmConfirm({
+            kind: "start_return",
+            title: "Xác nhận bắt đầu chuyến",
+            actionLabel: "Bắt đầu chuyến quay đầu",
+            enteredKm: sKm,
+            previousKm: prev.km,
+            previousKmLabel: prev.label,
+            confirmText: "Bắt đầu",
+            confirmColor: "#4F46E5",
+        });
+    };
+
+    const doCompleteReturn = async (eKm: number) => {
+        if (!tripId || !token) return;
+        setCompleting(true);
+        showLoading();
+        try {
+            const gpsRes = await getRequiredGpsCoordinates();
+            if (!gpsRes.ok) {
+                promptEnableGps(gpsRes.reason);
+                return;
+            }
+            const cps = detail?.checkpoints || [];
+            const endCp = cps.find(
+                (cp: any) => cp.checkpoint_type === "end",
+            );
+            if (endCp) {
+                const cpBody: any = {
+                    checkpoint_type: "end",
+                    km_reading: eKm,
+                    occurred_at: endCp.occurred_at,
+                };
+                if (gpsRes.coords) {
+                    cpBody.gps_lat = gpsRes.coords.gps_lat;
+                    cpBody.gps_lng = gpsRes.coords.gps_lng;
+                    if (gpsRes.coords.gps_accuracy != null) {
+                        cpBody.gps_accuracy = gpsRes.coords.gps_accuracy;
                     }
-                    setReturnStarted(true);
-                    showAlert("Thành công", "Đã ghi nhận Km bắt đầu");
-                    await load();
-                } catch (e: any) {
-                    showAlert("Lỗi", e.message);
-                } finally {
-                    setStarting(false);
-                    hideLoading();
                 }
-            },
-        );
+                await api.trips.checkpoint(
+                    String(tripId),
+                    cpBody,
+                    token,
+                );
+            }
+            await api.trips.complete(
+                String(tripId),
+                eKm,
+                token,
+                gpsRes.coords ?? undefined,
+            );
+            showAlert("Thành công", "Đã kết thúc chuyến quay đầu");
+            await Promise.all([
+                load(),
+                api.shifts
+                    .current(token)
+                    .then((res) => setShift(res?.shift ?? null))
+                    .catch(() => null),
+            ]);
+        } catch (e: any) {
+            showAlert("Lỗi", e.message);
+        } finally {
+            setCompleting(false);
+            hideLoading();
+        }
     };
 
     const handleCompleteReturn = async () => {
+        Keyboard.dismiss();
         const eKm = parseKmInput(completeKm);
         if (!eKm) {
             showAlert("Thiếu", "Nhập Km kết thúc");
@@ -592,64 +677,22 @@ export default function TripDetailScreen() {
             );
             return;
         }
-        if (!tripId || !token) return;
-        showDestructiveConfirm(
-            "Kết thúc chuyến quay đầu",
-            "Bạn có chắc chắn muốn kết thúc chuyến quay đầu?",
-            async () => {
-                setCompleting(true);
-                showLoading();
-                try {
-                    const gpsRes = await getRequiredGpsCoordinates();
-                    if (!gpsRes.ok) {
-                        promptEnableGps(gpsRes.reason);
-                        return;
-                    }
-                    const cps = detail?.checkpoints || [];
-                    const endCp = cps.find(
-                        (cp: any) => cp.checkpoint_type === "end",
-                    );
-                    if (endCp) {
-                        const cpBody: any = {
-                            checkpoint_type: "end",
-                            km_reading: eKm,
-                            occurred_at: endCp.occurred_at,
-                        };
-                        if (gpsRes.coords) {
-                            cpBody.gps_lat = gpsRes.coords.gps_lat;
-                            cpBody.gps_lng = gpsRes.coords.gps_lng;
-                            if (gpsRes.coords.gps_accuracy != null) {
-                                cpBody.gps_accuracy = gpsRes.coords.gps_accuracy;
-                            }
-                        }
-                        await api.trips.checkpoint(
-                            String(tripId),
-                            cpBody,
-                            token,
-                        );
-                    }
-                    await api.trips.complete(
-                        String(tripId),
-                        eKm,
-                        token,
-                        gpsRes.coords ?? undefined,
-                    );
-                    showAlert("Thành công", "Đã kết thúc chuyến quay đầu");
-                    await Promise.all([
-                        load(),
-                        api.shifts
-                            .current(token)
-                            .then((res) => setShift(res?.shift ?? null))
-                            .catch(() => null),
-                    ]);
-                } catch (e: any) {
-                    showAlert("Lỗi", e.message);
-                } finally {
-                    setCompleting(false);
-                    hideLoading();
-                }
-            },
-        );
+        if (!tripId || !token || completing) return;
+        const prev = resolvePreviousKm({
+            checkpoints: detail?.checkpoints || trip?.checkpoints || [],
+            startKm: sKm ?? null,
+            vehicleKm,
+        });
+        setPendingKmConfirm({
+            kind: "complete_return",
+            title: "Kết thúc chuyến quay đầu",
+            actionLabel: "Kết thúc chuyến quay đầu",
+            enteredKm: eKm,
+            previousKm: prev.km,
+            previousKmLabel: prev.label,
+            confirmText: "Kết thúc",
+            confirmColor: "#DC2626",
+        });
     };
 
     const [geofenceBlock, setGeofenceBlock] = useState<{ error: GeofenceError; km: number } | null>(null);
@@ -1513,6 +1556,8 @@ export default function TripDetailScreen() {
                                                 is_swapped: isSwapped,
                                                 is_paused: detail?.is_paused ?? trip?.is_paused,
                                             }}
+                                            tripCheckpoints={detail?.checkpoints || trip?.checkpoints}
+                                            tripStartKm={detail?.start_km ?? trip?.start_km ?? null}
                                             reloadToken={orderReloadToken}
                                             onChanged={refreshAll}
                                             onKmChange={(val) => {
@@ -2089,6 +2134,26 @@ export default function TripDetailScreen() {
                                 textContentType="none"
                             />
 
+                            {(() => {
+                                const typedKm = parseKmInput(completeKm);
+                                const prevInfo = resolvePreviousKm({
+                                    checkpoints: detail?.checkpoints || trip?.checkpoints || [],
+                                    startKm: detail?.start_km ?? trip?.start_km ?? null,
+                                    vehicleKm,
+                                });
+                                if (typedKm > 0 && prevInfo.km != null) {
+                                    return (
+                                        <KmDeltaCallout
+                                            enteredKm={typedKm}
+                                            previousKm={prevInfo.km}
+                                            previousLabel={prevInfo.label}
+                                            compact
+                                        />
+                                    );
+                                }
+                                return null;
+                            })()}
+
                             {hasIncompleteOrders && (
                                 <View
                                     style={{
@@ -2208,6 +2273,28 @@ export default function TripDetailScreen() {
                     </View>
                 </KeyboardAvoidingView>
             </Modal>
+            <KmConfirmModal
+                visible={!!pendingKmConfirm}
+                title={pendingKmConfirm?.title}
+                actionLabel={pendingKmConfirm?.actionLabel ?? ""}
+                enteredKm={pendingKmConfirm?.enteredKm ?? null}
+                previousKm={pendingKmConfirm?.previousKm ?? null}
+                previousKmLabel={pendingKmConfirm?.previousKmLabel}
+                confirmText={pendingKmConfirm?.confirmText}
+                confirmColor={pendingKmConfirm?.confirmColor}
+                loading={starting || completing}
+                onCancel={() => setPendingKmConfirm(null)}
+                onConfirm={() => {
+                    const current = pendingKmConfirm;
+                    setPendingKmConfirm(null);
+                    if (!current) return;
+                    if (current.kind === "start_return") {
+                        doStartReturn(current.enteredKm);
+                    } else if (current.kind === "complete_return") {
+                        doCompleteReturn(current.enteredKm);
+                    }
+                }}
+            />
             <GeofenceBlockedModal
                 error={geofenceBlock?.error ?? null}
                 onClose={() => setGeofenceBlock(null)}
