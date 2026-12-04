@@ -5,6 +5,7 @@ namespace App\Filament\Widgets;
 use App\Enums\OnDutyLocation;
 use App\Enums\TripStatus;
 use App\Filament\Pages\DriverMonthlyKmReport;
+use App\Services\Export\DriverMonthlyKmExcelExportService;
 use App\Services\Export\TripExcelExportService;
 use App\Services\Km\DriverMonthlyKmReportService;
 use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
@@ -13,7 +14,10 @@ use Filament\Widgets\Concerns\HasJsRenderer;
 use Filament\Widgets\Widget;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Vite;
+use Illuminate\Support\Str;
 use Livewire\Attributes\Renderless;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Thân trang "Báo cáo tài xế" do React vẽ. Lần đầu widget gửi số liệu của kỳ trên URL; sau đó React tự
@@ -168,6 +172,167 @@ class DriverMonthlyKmTable extends Widget
             'statement' => $this->statementPayload($rows),
             'evaluation' => $this->evaluationPayload($service->evaluate($rows)),
         ];
+    }
+
+    /**
+     * Xuất file Excel 3 sheet (Tổng hợp km, Bảng kê chuyến, Đánh giá lái xe) khớp đúng kỳ & bộ lọc đang xem.
+     */
+    #[Renderless]
+    public function exportExcel(
+        string $period,
+        string $date,
+        string $tab = 'summary',
+        string $search = '',
+        ?int $driverId = null,
+    ): StreamedResponse {
+        $normalizedPeriod = DriverMonthlyKmReport::normalizePeriod($period);
+        $normalizedDate = DriverMonthlyKmReport::normalizeDate($date);
+        $report = $this->report($normalizedPeriod, $normalizedDate);
+
+        $service = app(DriverMonthlyKmReportService::class);
+        $rawStatementRows = $service->statementRows(...DriverMonthlyKmReport::rangeFor($normalizedPeriod, $normalizedDate));
+        $statementRows = $this->statementPayload($rawStatementRows);
+        $evaluation = $this->evaluationPayload($service->evaluate($rawStatementRows));
+
+        $needle = mb_strtolower(trim($search));
+        $plateNeedle = preg_replace('/[\s.\-]+/u', '', $needle) ?? $needle;
+
+        /** @var array<int, ?string> $driverCodes */
+        $driverCodes = [];
+        /** @var array<int, string> $driverNames */
+        $driverNames = [];
+        foreach ($report['drivers'] as $driver) {
+            $id = (int) $driver['id'];
+            $driverCodes[$id] = $driver['code'] ?? null;
+            $driverNames[$id] = (string) ($driver['name'] ?? '');
+        }
+
+        /** @var array<int, list<string>> $platesByDriverId */
+        $platesByDriverId = [];
+        foreach ($report['trips'] as $trip) {
+            if (filled($trip['plate'] ?? null)) {
+                $platesByDriverId[(int) $trip['driverId']][] = (string) $trip['plate'];
+            }
+        }
+        foreach ($statementRows as $row) {
+            if (blank($row['plate'] ?? null)) {
+                continue;
+            }
+            $rowDriverIds = is_array($row['driverIds'] ?? null) && $row['driverIds'] !== []
+                ? $row['driverIds']
+                : ($row['driverId'] !== null ? [(int) $row['driverId']] : []);
+            foreach ($rowDriverIds as $dId) {
+                $platesByDriverId[(int) $dId][] = (string) $row['plate'];
+            }
+        }
+
+        $matchesDriver = static function (int $id, string $name, ?string $code) use ($needle, $plateNeedle, $platesByDriverId): bool {
+            if ($needle === '') {
+                return true;
+            }
+            if (str_contains(mb_strtolower(trim("{$name} ".($code ?? ''))), $needle)) {
+                return true;
+            }
+            if ($plateNeedle === '') {
+                return false;
+            }
+            foreach ($platesByDriverId[$id] ?? [] as $plate) {
+                $normalizedPlate = preg_replace('/[\s.\-]+/u', '', mb_strtolower($plate)) ?? '';
+                if ($normalizedPlate !== '' && str_contains($normalizedPlate, $plateNeedle)) {
+                    return true;
+                }
+            }
+
+            return false;
+        };
+
+        $filteredDrivers = array_values(array_filter(
+            $report['drivers'],
+            fn (array $driver): bool => ($driverId === null || (int) $driver['id'] === $driverId)
+                && $matchesDriver((int) $driver['id'], (string) ($driver['name'] ?? ''), $driver['code'] ?? null),
+        ));
+
+        $filteredTotals = ($needle === '' && $driverId === null)
+            ? $report['totals']
+            : [
+                'trips' => array_sum(array_column($filteredDrivers, 'trips')),
+                'emptyTrips' => array_sum(array_column($filteredDrivers, 'emptyTrips')),
+                'kmTotal' => round(array_sum(array_column($filteredDrivers, 'kmTotal')), 1),
+                'kmLoaded' => round(array_sum(array_column($filteredDrivers, 'kmLoaded')), 1),
+                'kmEmpty' => round(array_sum(array_column($filteredDrivers, 'kmEmpty')), 1),
+            ];
+
+        $filteredStatement = array_values(array_filter(
+            $statementRows,
+            static function (array $row) use ($driverId, $needle, $plateNeedle, $driverCodes): bool {
+                $rowDriverIds = is_array($row['driverIds'] ?? null) ? $row['driverIds'] : [];
+                if ($driverId !== null) {
+                    $matchesSelected = ($row['driverId'] === $driverId) || in_array($driverId, $rowDriverIds, true);
+                    if (! $matchesSelected) {
+                        return false;
+                    }
+                }
+                if ($needle === '') {
+                    return true;
+                }
+
+                $codesText = implode(' ', array_filter(array_map(
+                    fn (int $id): ?string => $driverCodes[$id] ?? null,
+                    $rowDriverIds !== [] ? $rowDriverIds : ($row['driverId'] !== null ? [(int) $row['driverId']] : []),
+                )));
+                $text = mb_strtolower(trim(($row['driver'] ?? '').' '.($row['code'] ?? '').' '.$codesText));
+                if (str_contains($text, $needle)) {
+                    return true;
+                }
+
+                $plate = (string) ($row['plate'] ?? '');
+                if ($plate !== '' && $plateNeedle !== '') {
+                    $normalizedPlate = preg_replace('/[\s.\-]+/u', '', mb_strtolower($plate)) ?? '';
+                    if ($normalizedPlate !== '' && str_contains($normalizedPlate, $plateNeedle)) {
+                        return true;
+                    }
+                }
+
+                return false;
+            },
+        ));
+
+        $filteredEvaluationDrivers = array_values(array_filter(
+            $evaluation['drivers'],
+            fn (array $driver): bool => ($driverId === null || (int) $driver['id'] === $driverId)
+                && $matchesDriver((int) $driver['id'], (string) ($driver['name'] ?? ''), $driverCodes[(int) $driver['id']] ?? null),
+        ));
+
+        $filterParts = [];
+        if ($driverId !== null && isset($driverNames[$driverId]) && $driverNames[$driverId] !== '') {
+            $filterParts[] = 'Lái xe: '.$driverNames[$driverId];
+        }
+        if (trim($search) !== '') {
+            $filterParts[] = 'Tìm: "'.trim($search).'"';
+        }
+        $filterSummary = $filterParts !== [] ? implode(' · ', $filterParts) : null;
+
+        $spreadsheet = app(DriverMonthlyKmExcelExportService::class)->buildSpreadsheet(
+            periodLabel: (string) $report['periodLabel'],
+            drivers: $filteredDrivers,
+            totals: $filteredTotals,
+            statementRows: $filteredStatement,
+            evaluationDrivers: $filteredEvaluationDrivers,
+            driverCodes: $driverCodes,
+            activeTab: in_array($tab, ['summary', 'statement', 'evaluation'], true) ? $tab : 'summary',
+            filterSummary: $filterSummary,
+        );
+
+        $periodSlug = Str::slug((string) $report['periodLabel']);
+        $filename = 'Bao-cao-tai-xe-'.($periodSlug !== '' ? $periodSlug : $normalizedDate).'.xlsx';
+
+        return response()->streamDownload(function () use ($spreadsheet): void {
+            (new Xlsx($spreadsheet))->save('php://output');
+            $spreadsheet->disconnectWorksheets();
+        }, $filename, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Cache-Control' => 'max-age=0',
+        ]);
     }
 
     /**

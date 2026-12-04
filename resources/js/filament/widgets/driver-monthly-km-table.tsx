@@ -98,6 +98,7 @@ interface WidgetMethods {
     readonly $parent: PageApi
     loadReport(period: Period, date: string): Promise<Configuration>
     loadDetails(period: Period, date: string): Promise<{ statement: StatementRow[]; evaluation: Evaluation }>
+    exportExcel(period: Period, date: string, tab: Tab, search: string, driverId: number | null): Promise<unknown>
 }
 
 type Wire = JsWidgetUtilities<WidgetMethods>['$wire']
@@ -115,6 +116,7 @@ const loadedPercent = (loaded: number, total: number): number => (total > 0 ? Ma
 const fill = (percent: number): CSSProperties | undefined =>
     percent > 0 ? { background: `linear-gradient(to right, rgb(16 185 129 / 0.25) ${percent}%, transparent ${percent}%)` } : undefined
 const normalize = (text: string): string => text.toLocaleLowerCase('vi')
+const normalizePlate = (text: string): string => text.toLocaleLowerCase('vi').replace(/[\s.-]+/g, '')
 const dayLabel = (day: string | null): string => {
     if (!day) {
         return '—'
@@ -176,6 +178,7 @@ const ICONS = {
     calendar: 'M5.75 2a.75.75 0 0 1 .75.75V4h7V2.75a.75.75 0 0 1 1.5 0V4h.25A2.75 2.75 0 0 1 18 6.75v8.5A2.75 2.75 0 0 1 15.25 18H4.75A2.75 2.75 0 0 1 2 15.25v-8.5A2.75 2.75 0 0 1 4.75 4H5V2.75A.75.75 0 0 1 5.75 2Zm-1 5.5c-.69 0-1.25.56-1.25 1.25v6.5c0 .69.56 1.25 1.25 1.25h10.5c.69 0 1.25-.56 1.25-1.25v-6.5c0-.69-.56-1.25-1.25-1.25H4.75Z',
     clock: 'M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16Zm.75-13a.75.75 0 0 0-1.5 0v5c0 .414.336.75.75.75h4a.75.75 0 0 0 0-1.5h-3.25V5Z',
     chevronRight: 'M8.22 5.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 0 1-1.06-1.06L11.94 10 8.22 6.28a.75.75 0 0 1 0-1.06Z',
+    download: 'M10.75 2.75a.75.75 0 0 0-1.5 0v8.614L6.295 8.235a.75.75 0 1 0-1.09 1.03l4.25 4.5a.75.75 0 0 0 1.09 0l4.25-4.5a.75.75 0 0 0-1.09-1.03l-2.955 3.129V2.75ZM3.5 12.75a.75.75 0 0 0-1.5 0v2.5A2.75 2.75 0 0 0 4.75 18h10.5A2.75 2.75 0 0 0 18 15.25v-2.5a.75.75 0 0 0-1.5 0v2.5c0 .69-.56 1.25-1.25 1.25H4.75c-.69 0-1.25-.56-1.25-1.25v-2.5Z',
 }
 
 const EmptyState = ({ heading, description }: { heading: string; description: string }) => (
@@ -1162,8 +1165,10 @@ const DriverReport = ({ configuration, wire }: { configuration: Configuration; w
     const [search, setSearch] = useState(initial.search)
     const [driverId, setDriverId] = useState<number | null>(initial.driverId)
     const [perPage, setPerPage] = useState(initial.perPage)
+    const [exporting, setExporting] = useState(false)
     const deferredSearch = useDeferredValue(search)
     const needle = normalize(deferredSearch.trim())
+    const plateNeedle = normalizePlate(deferredSearch.trim())
     const periodKey = `${report.period}|${report.date}`
 
     useEffect(
@@ -1208,29 +1213,106 @@ const DriverReport = ({ configuration, wire }: { configuration: Configuration; w
     const statement = { data: details.data?.statement ?? null, loading: details.loading, error: details.error }
     const evaluation = { data: details.data?.evaluation ?? null, loading: details.loading, error: details.error }
 
+    const driverCodes = useMemo(() => new Map(report.drivers.map((driver) => [driver.id, driver.code])), [report.drivers])
+    const platesByDriverId = useMemo(() => {
+        const map = new Map<number, string[]>()
+        const push = (id: number, plate: string | null) => {
+            if (!plate) {
+                return
+            }
+            const list = map.get(id)
+            if (list) {
+                list.push(plate)
+            } else {
+                map.set(id, [plate])
+            }
+        }
+        report.trips.forEach((trip) => push(trip.driverId, trip.plate))
+        ;(statement.data ?? []).forEach((row) => {
+            if (!row.plate) {
+                return
+            }
+            const ids = Array.isArray(row.driverIds) && row.driverIds.length > 0 ? row.driverIds : row.driverId !== null ? [row.driverId] : []
+            ids.forEach((id) => push(id, row.plate))
+        })
+
+        return map
+    }, [report.trips, statement.data])
+
+    const matchesDriverSearch = useMemo(
+        () => (id: number, name: string, code: string | null | undefined) => {
+            if (needle === '') {
+                return true
+            }
+            if (normalize(`${name} ${code ?? ''}`).includes(needle)) {
+                return true
+            }
+            if (plateNeedle === '') {
+                return false
+            }
+
+            return (platesByDriverId.get(id) ?? []).some((plate) => normalizePlate(plate).includes(plateNeedle))
+        },
+        [needle, plateNeedle, platesByDriverId],
+    )
+
     const drivers = useMemo(
-        () => (needle === '' ? report.drivers : report.drivers.filter((driver) => normalize(`${driver.name} ${driver.code ?? ''}`).includes(needle))),
-        [report.drivers, needle],
+        () => report.drivers.filter((driver) => matchesDriverSearch(driver.id, driver.name, driver.code)),
+        [report.drivers, matchesDriverSearch],
     )
     const selectedDriver = report.drivers.find((driver) => driver.id === driverId) ?? null
-    const selectedTrips = useMemo(() => report.trips.filter((trip) => trip.driverId === driverId), [report.trips, driverId])
-    const statementRows = useMemo(() => {
-        const rows = statement.data ?? []
-        if (driverId !== null) {
-            return rows.filter((row) => row.driverId === driverId || (Array.isArray(row.driverIds) && row.driverIds.includes(driverId)))
+    const selectedTrips = useMemo(() => {
+        const driverTrips = report.trips.filter((trip) => trip.driverId === driverId)
+        if (selectedDriver === null || needle === '' || plateNeedle === '') {
+            return driverTrips
+        }
+        if (normalize(`${selectedDriver.name} ${selectedDriver.code ?? ''}`).includes(needle)) {
+            return driverTrips
         }
 
-        return needle === '' ? rows : rows.filter((row) => normalize(row.driver).includes(needle))
-    }, [statement.data, driverId, needle])
+        return driverTrips.filter((trip) => trip.plate !== null && normalizePlate(trip.plate).includes(plateNeedle))
+    }, [report.trips, driverId, selectedDriver, needle, plateNeedle])
+    const statementRows = useMemo(() => {
+        const rows = statement.data ?? []
+
+        return rows.filter((row) => {
+            if (driverId !== null && !(row.driverId === driverId || (Array.isArray(row.driverIds) && row.driverIds.includes(driverId)))) {
+                return false
+            }
+            if (needle === '') {
+                return true
+            }
+            const ids = Array.isArray(row.driverIds) && row.driverIds.length > 0 ? row.driverIds : row.driverId !== null ? [row.driverId] : []
+            const codesText = ids.map((id) => driverCodes.get(id) ?? '').join(' ')
+            if (normalize(`${row.driver} ${row.code} ${codesText}`).includes(needle)) {
+                return true
+            }
+
+            return row.plate !== null && plateNeedle !== '' && normalizePlate(row.plate).includes(plateNeedle)
+        })
+    }, [statement.data, driverId, needle, plateNeedle, driverCodes])
     const evaluationDrivers = useMemo(() => {
         const rows = evaluation.data?.drivers ?? []
-        const codes = new Map(report.drivers.map((driver) => [driver.id, driver.code ?? '']))
 
-        return needle === '' ? rows : rows.filter((row) => normalize(`${row.name} ${codes.get(row.id) ?? ''}`).includes(needle))
-    }, [evaluation.data, report.drivers, needle])
-    const driverCodes = useMemo(() => new Map(report.drivers.map((driver) => [driver.id, driver.code])), [report.drivers])
+        return rows.filter((row) => matchesDriverSearch(row.id, row.name, driverCodes.get(row.id)))
+    }, [evaluation.data, driverCodes, matchesDriverSearch])
     const selectedEvaluationDriver = evaluation.data?.drivers.find((driver) => driver.id === driverId) ?? null
     const selectedEvaluationTrips = useMemo(() => (evaluation.data?.trips ?? []).filter((trip) => trip.driverId === driverId), [evaluation.data, driverId])
+
+    const handleExportExcel = async () => {
+        if (exporting || pending !== null) {
+            return
+        }
+        setExporting(true)
+        setReportError(null)
+        try {
+            await wire.exportExcel(report.period, report.date, tab, search.trim(), driverId)
+        } catch {
+            setReportError('Không thể xuất file Excel, vui lòng thử lại.')
+        } finally {
+            setExporting(false)
+        }
+    }
 
     const toggleDriver = (id: number) => setDriverId((current) => (current === id ? null : id))
     // Mở popup ngay (skeleton trong popup) rồi mới gọi server lấy nội dung hành trình.
@@ -1263,7 +1345,19 @@ const DriverReport = ({ configuration, wire }: { configuration: Configuration; w
                         { key: 'evaluation', label: 'Đánh giá', icon: <Icon path={ICONS.clock} /> },
                     ]}
                 />
-                <SearchInput value={search} onChange={setSearch} placeholder="Tìm tên hoặc mã NV lái xe..." className="ms-auto w-64 max-w-xs" />
+                <div className="ms-auto flex flex-wrap items-center gap-2">
+                    <SearchInput value={search} onChange={setSearch} placeholder="Tìm tên, mã NV, biển số xe..." className="w-72 max-w-sm" />
+                    <button
+                        type="button"
+                        className="fi-btn fi-size-md fi-color fi-color-success fi-bg-color-600 hover:fi-bg-color-500 dark:fi-bg-color-600 dark:hover:fi-bg-color-500 fi-text-color-0 hover:fi-text-color-0 dark:fi-text-color-0 dark:hover:fi-text-color-0"
+                        disabled={isLoading || exporting}
+                        onClick={handleExportExcel}
+                        title="Xuất file Excel theo kỳ và bộ lọc đang xem"
+                    >
+                        <Icon path={ICONS.download} className="fi-icon fi-size-md" />
+                        {exporting ? 'Đang xuất...' : 'Xuất Excel'}
+                    </button>
+                </div>
             </div>
 
             <div className="space-y-3" aria-busy={isLoading || details.loading}>
