@@ -147,7 +147,7 @@ test('single-driver trip keeps classic waiting time formula on excel and monthly
         ->and($stmt['swapGapMinutes'])->toBe(0);
 });
 
-test('swap during unloading with overnight shift gap excludes unmanned gap from L/N, splits waiting time per driver, and keeps customer billing raw', function () {
+test('swap during unloading with overnight shift gap keeps vehicle trip durations raw, splits waiting time per driver excluding unmanned gap, and keeps customer billing raw', function () {
     // Đúng kịch bản thực tế CD-2026-11-28-2436 (ASG-2753):
     // Hà Đình Thảo: đóng 21:29->22:49 (80'), chạy 22:49->23:54 (65'), đến giao 23:54, đảo lái 05:31 (chờ hạ 337')
     // Khoảng trống không người: 05:31 -> 08:26 (175')
@@ -233,8 +233,8 @@ test('swap during unloading with overnight shift gap excludes unmanned gap from 
     expect($sheet->getCell('J5')->getValue())->toBe(80)
         ->and($sheet->getCell('K5')->getValue())->toBe(65)
         ->and($sheet->getCell('L5')->getValue())->toBe(0)
-        ->and($sheet->getCell('M5')->getValue())->toBe(681) // 856 - 175
-        ->and($sheet->getCell('O5')->getValue())->toBe(826) // 80 + 65 + 681
+        ->and($sheet->getCell('M5')->getValue())->toBe(856) // giữ nguyên thực tế xe, không trừ 175' giao ca
+        ->and($sheet->getCell('O5')->getValue())->toBe(1001) // 80 + 65 + 856
         ->and($sheet->getCell('AA5')->getValue())->toBe('Hà Đình Thảo')
         ->and($sheet->getCell('AD4')->getValue())->toBe('TG chờ (phút)')
         ->and($sheet->getCell('AD5')->getValue())->toBe(482) // 80 + 65 + 337
@@ -280,7 +280,8 @@ test('swap during unloading with overnight shift gap excludes unmanned gap from 
         ->and($stmt['driver'])->toBe('Hà Đình Thảo → Nguyễn Văn Nam')
         ->and($stmt['driverIds'])->toBe([$thao->id, $nam->id])
         ->and($stmt['operatingTime'])->toBe('826') // 1001 - 175
-        ->and($stmt['durations'])->toBe(['80', '65', '681', '826'])
+        ->and($stmt['waitingTime'])->toBe('826') // 482 + 344 (vẫn trừ 175' giao ca cho tài xế)
+        ->and($stmt['durations'])->toBe(['80', '65', '856', '1001'])
         ->and($stmt['swapGapMinutes'])->toBe(175)
         ->and($stmt['driverWaits'])->toHaveCount(2)
         ->and($stmt['driverWaits'][0]['name'])->toBe('Hà Đình Thảo')
@@ -289,7 +290,7 @@ test('swap during unloading with overnight shift gap excludes unmanned gap from 
         ->and($stmt['driverWaits'][1]['minutes'])->toBe(344);
 });
 
-test('swap during travel (left_pickup -> driver_swap -> arrived_delivery) subtracts unmanned gap from travel column K', function () {
+test('swap during travel (left_pickup -> driver_swap -> arrived_delivery) keeps raw travel on vehicle column K and excludes unmanned gap from per-driver waiting', function () {
     // Kịch bản thực tế Trip #119 (56% các ca đảo lái trong DB):
     // Dự: đóng 21:27->05:53 (506'), đảo lái 06:01
     // Cửu: vào ca 07:52 (gap = 111'), đến trả 08:19 (travel thô 146' -> thực 35'), hạ xong 09:54 (95')
@@ -349,10 +350,10 @@ test('swap during travel (left_pickup -> driver_swap -> arrived_delivery) subtra
     $sheet = app(TripExcelExportService::class)->buildSpreadsheet(collect([loadTripForExport($trip)]))->getSheet(0);
 
     expect($sheet->getCell('J5')->getValue())->toBe(506)
-        ->and($sheet->getCell('K5')->getValue())->toBe(35)  // 146 - 111
+        ->and($sheet->getCell('K5')->getValue())->toBe(146) // giữ nguyên thực tế xe (05:53 -> 08:19), không trừ 111' giao ca
         ->and($sheet->getCell('L5')->getValue())->toBe(0)
         ->and($sheet->getCell('M5')->getValue())->toBe(95)
-        ->and($sheet->getCell('O5')->getValue())->toBe(636) // 506 + 35 + 95
+        ->and($sheet->getCell('O5')->getValue())->toBe(747) // 506 + 146 + 95
         ->and($sheet->getCell('AD5')->getValue())->toBe(514) // 506 đóng + 8 di chuyển (05:53 -> 06:01)
         ->and($sheet->getCell('AE5')->getValue())->toBe("Đóng 16/11 21:27–17/11 05:53 (506') + Di chuyển 05:53–06:01 (8')")
         ->and($sheet->getCell('AJ5')->getValue())->toBe('17/11/2026 07:52')
@@ -361,7 +362,7 @@ test('swap during travel (left_pickup -> driver_swap -> arrived_delivery) subtra
         ->and($sheet->getCell('AM5')->getValue())->toBe("Di chuyển 07:52–08:19 (27') + Hạ 08:19–09:54 (95')");
 });
 
-test('swap during loading (arrived_pickup -> driver_swap -> left_pickup) subtracts unmanned gap from loading column J and splits waiting time', function () {
+test('swap during loading (arrived_pickup -> driver_swap -> left_pickup) keeps raw loading on column J and excludes unmanned gap from per-driver waiting', function () {
     // Kịch bản thực tế Trip #133 (12% các ca đảo lái trong DB):
     // Thích: đến đóng 22:33, đảo lái 06:17 (chờ đóng 464')
     // Thìn: vào ca 08:03 (gap = 106'), rời đóng 08:44 (chờ đóng 41'), đến trả 09:00 (16'), hạ xong 09:06 (6') -> tổng chờ 47'
@@ -420,11 +421,11 @@ test('swap during loading (arrived_pickup -> driver_swap -> left_pickup) subtrac
 
     $sheet = app(TripExcelExportService::class)->buildSpreadsheet(collect([loadTripForExport($trip)]))->getSheet(0);
 
-    expect($sheet->getCell('J5')->getValue())->toBe(505) // 611 - 106
+    expect($sheet->getCell('J5')->getValue())->toBe(611) // giữ nguyên thực tế xe (22:33 -> 08:44), không trừ 106' giao ca
         ->and($sheet->getCell('K5')->getValue())->toBe(16)
         ->and($sheet->getCell('L5')->getValue())->toBe(0)
         ->and($sheet->getCell('M5')->getValue())->toBe(6)
-        ->and($sheet->getCell('O5')->getValue())->toBe(527)
+        ->and($sheet->getCell('O5')->getValue())->toBe(633)
         ->and($sheet->getCell('AD5')->getValue())->toBe(464) // 22:33 -> 06:17
         ->and($sheet->getCell('AJ5')->getValue())->toBe('17/11/2026 08:03')
         ->and($sheet->getCell('AK5')->getValue())->toBe('17/11/2026 09:06')
@@ -487,10 +488,10 @@ test('multi-swap with direct in-shift handover and shift-gap handover splits wai
     $sheet = app(TripExcelExportService::class)->buildSpreadsheet(collect([loadTripForExport($trip)]))->getSheet(0);
 
     expect($sheet->getCell('J5')->getValue())->toBe(30)
-        ->and($sheet->getCell('K5')->getValue())->toBe(60)  // 120 - 60 gap
+        ->and($sheet->getCell('K5')->getValue())->toBe(120) // giữ nguyên thực tế xe (08:30 -> 10:30), không trừ 60' giao ca
         ->and($sheet->getCell('L5')->getValue())->toBe(0)
         ->and($sheet->getCell('M5')->getValue())->toBe(105) // 30 + 75 (swap 2 gap = 0)
-        ->and($sheet->getCell('O5')->getValue())->toBe(195)
+        ->and($sheet->getCell('O5')->getValue())->toBe(255)
         ->and($sheet->getCell('AA5')->getValue())->toBe('Lái Một')
         ->and($sheet->getCell('AD5')->getValue())->toBe(60) // 30 đóng + 30 di chuyển (08:30 -> 09:00)
         ->and($sheet->getCell('AE5')->getValue())->toBe("Đóng 08:00–08:30 (30') + Di chuyển 08:30–09:00 (30')")

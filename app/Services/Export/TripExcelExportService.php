@@ -787,9 +787,8 @@ class TripExcelExportService
 
     /**
      * Thời lượng (phút) từ các mốc thời gian: đóng hàng A → xe chạy B → đến C → hạ hàng D.
-     * Với chuyến có đảo lái giao ca: trừ các khoảng trống không lái xe (`unmannedGaps`) khỏi từng chặng
-     * tương ứng (đóng hàng / di chuyển / hạ hàng), đồng thời giữ `raw_time_loading` / `raw_time_unloading`
-     * nguyên bản phục vụ tính phí chờ khách hàng.
+     * Mặc định `$unmannedGaps = []`: các cột thời gian phục vụ của chuyến xe không trừ khoảng trống giao ca
+     * để khớp với form chi tiết chuyến; khoảng trống giao ca chỉ được trừ riêng cho giờ chờ từng tài xế.
      *
      * @param  list<array{start: Carbon, end: Carbon, minutes?: int}>  $unmannedGaps
      * @param  array<string, int>  $routeTravelBenchmarks
@@ -1101,6 +1100,8 @@ class TripExcelExportService
         };
 
         $unmannedGaps = $swapTimeline['unmanned_gaps'] ?? [];
+        // Các cột thời gian phục vụ của chuyến xe giữ nguyên thời gian thực tế (không trừ khoảng trống giao ca)
+        // để khớp 100% với form chi tiết chuyến; khoảng trống giao ca chỉ trừ ở giờ chờ từng tài xế.
         $durations = $this->tripDurations(
             $timeA,
             $timeB,
@@ -1108,7 +1109,7 @@ class TripExcelExportService
             $timeD,
             $order,
             $trip,
-            $unmannedGaps,
+            [],
             $routeTravelBenchmarks,
             $fromLocationId,
             $toLocationId,
@@ -1131,9 +1132,6 @@ class TripExcelExportService
                 : max(0, $actualTravel - $timeMoving);
         }
 
-        $waitingMinutes = ($durations['time_loading'] !== null || $durations['time_travel'] !== null || $durations['time_unloading'] !== null)
-            ? (($durations['time_loading'] ?? 0) + ($durations['time_travel'] ?? 0) + ($durations['time_unloading'] ?? 0))
-            : null;
         $wholeTripWait = TripSwapTimelineService::driverWaitingMinutes(
             ['start_at' => null, 'end_at' => null],
             $loadingIntervals,
@@ -1141,6 +1139,9 @@ class TripExcelExportService
             $unmannedGaps,
             $travelIntervals,
         );
+        $waitingMinutes = ($durations['time_loading'] !== null || $durations['time_travel'] !== null || $durations['time_unloading'] !== null)
+            ? $wholeTripWait['total']
+            : null;
         $waitingDetail = $wholeTripWait['detail'];
 
         if (count($driverKmSplits) >= 2 && $swapTimeline !== null) {
