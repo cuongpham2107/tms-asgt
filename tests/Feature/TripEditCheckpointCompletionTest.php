@@ -86,7 +86,27 @@ function editTripTableForCompletion()
     ])->loadTable();
 }
 
+function seedPrerequisiteDeliveryCheckpoints(Trip $trip, Order $order, User $driver, int $baseKm = 100000): void
+{
+    foreach ([
+        [CheckpointType::Started, $baseKm, 120],
+        [CheckpointType::ArrivedPickup, $baseKm + 10, 90],
+        [CheckpointType::LeftPickup, $baseKm + 10, 60],
+        [CheckpointType::ArrivedDelivery, $baseKm + 100, 30],
+    ] as [$type, $km, $minutesAgo]) {
+        TripCheckpoint::create([
+            'trip_id' => $trip->id,
+            'checkpoint_type' => $type->value,
+            'order_id' => $order->id,
+            'driver_id' => $driver->id,
+            'km_reading' => $km,
+            'occurred_at' => now()->subMinutes($minutesAgo),
+        ]);
+    }
+}
+
 test('checkpoint hoàn thành chuyển order sang hoàn thành và trip sang đã giao', function () {
+    seedPrerequisiteDeliveryCheckpoints($this->trip, $this->order, $this->driver);
     TripCheckpoint::create([
         'trip_id' => $this->trip->id,
         'checkpoint_type' => CheckpointType::Completed->value,
@@ -110,6 +130,15 @@ test('checkpoint hoàn thành chuyển order sang hoàn thành và trip sang đ�
 });
 
 test('checkpoint kết thúc xe tự chuyển trip và order sang hoàn thành', function () {
+    seedPrerequisiteDeliveryCheckpoints($this->trip, $this->order, $this->driver);
+    TripCheckpoint::create([
+        'trip_id' => $this->trip->id,
+        'checkpoint_type' => CheckpointType::Completed->value,
+        'order_id' => $this->order->id,
+        'driver_id' => $this->driver->id,
+        'km_reading' => 100120,
+        'occurred_at' => now()->subMinutes(10),
+    ]);
     TripCheckpoint::create([
         'trip_id' => $this->trip->id,
         'checkpoint_type' => CheckpointType::End->value,
@@ -153,14 +182,8 @@ test('không có checkpoint kết thúc thì không tự hoàn thành', function
 });
 
 test('thêm checkpoint hoàn thành trong form hoàn thành order, trip sang đã giao', function () {
-    $started = TripCheckpoint::create([
-        'trip_id' => $this->trip->id,
-        'checkpoint_type' => CheckpointType::Started->value,
-        'order_id' => $this->order->id,
-        'driver_id' => $this->driver->id,
-        'km_reading' => 100000,
-        'occurred_at' => now()->subHours(2),
-    ]);
+    seedPrerequisiteDeliveryCheckpoints($this->trip, $this->order, $this->driver);
+    $started = $this->trip->checkpoints()->where('checkpoint_type', CheckpointType::Started->value)->first();
 
     $rows = $this->trip->checkpoints()->get()->mapWithKeys(fn (TripCheckpoint $checkpoint): array => [
         'record-'.$checkpoint->id => [
@@ -177,7 +200,7 @@ test('thêm checkpoint hoàn thành trong form hoàn thành order, trip sang đ�
         'checkpoint_type' => CheckpointType::Completed->value,
         'order_id' => $this->order->id,
         'driver_id' => $this->driver->id,
-        'km_reading' => 100200,
+        'km_reading' => 100120,
         'occurred_at' => now()->format('Y-m-d H:i'),
     ];
 
@@ -198,6 +221,7 @@ test('thêm checkpoint hoàn thành trong form hoàn thành order, trip sang đ�
 });
 
 test('mốc hoàn thành rồi kết thúc xe ở cuối đóng chuyến và đơn', function () {
+    seedPrerequisiteDeliveryCheckpoints($this->trip, $this->order, $this->driver);
     foreach ([[CheckpointType::Completed, 100120, 10], [CheckpointType::End, 100150, 5]] as [$type, $km, $minutesAgo]) {
         TripCheckpoint::create([
             'trip_id' => $this->trip->id,

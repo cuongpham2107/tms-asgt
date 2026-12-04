@@ -28,6 +28,7 @@ use App\Services\Export\TripExcelBatchExportService;
 use App\Services\Export\TripExcelExportService;
 use App\Services\Import\OrderPackagesImporter;
 use App\Services\Trip\DeliveryProgressSyncService;
+use App\Services\Trip\TripCheckpointSequenceValidator;
 use BackedEnum;
 use BezhanSalleh\FilamentShield\Traits\HasPageShield;
 use Carbon\Carbon;
@@ -810,7 +811,7 @@ class TripStatisticsReport extends Page
                 return $data;
             })
             ->schema(fn (array $arguments): array => $this->chargeFormSchema($this->findCharge($arguments), (int) ($arguments['orderId'] ?? 0)))
-            ->action(function (array $data, array $arguments): void {
+            ->action(function (array $data, array $arguments, Action $action): void {
                 if (! $this->canEditCharges()) {
                     Notification::make()->title('Bạn không có quyền chỉnh sửa cước')->danger()->send();
 
@@ -818,10 +819,22 @@ class TripStatisticsReport extends Page
                 }
 
                 $orderId = (int) ($arguments['orderId'] ?? 0);
-                $order = Order::with('deliveryPoints')->find($orderId);
+                $order = Order::with('deliveryPoints.location')->find($orderId);
 
                 if ($order === null) {
                     return;
+                }
+
+                $timestampErrors = app(TripCheckpointSequenceValidator::class)->validateSummaryTimestamps($order, $data);
+                if ($timestampErrors !== []) {
+                    Notification::make()
+                        ->title('Mốc thời gian chưa hợp lệ')
+                        ->body(implode("\n", array_map(fn (string $err): string => "• {$err}", $timestampErrors)))
+                        ->danger()
+                        ->persistent()
+                        ->send();
+
+                    $action->halt();
                 }
 
                 if (! $order->isExternal()) {

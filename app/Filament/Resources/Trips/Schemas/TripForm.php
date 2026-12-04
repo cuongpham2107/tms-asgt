@@ -14,6 +14,7 @@ use App\Models\Trip;
 use App\Models\TripCheckpoint;
 use App\Models\User;
 use App\Services\Km\TripKmLimitService;
+use App\Services\Trip\TripCheckpointSequenceValidator;
 use Carbon\Carbon;
 use Closure;
 use DateTimeInterface;
@@ -456,7 +457,10 @@ class TripForm
                                             ->addable()
                                             ->deletable()
                                             ->addActionLabel('Thêm mốc hành trình')
-                                            ->rules([fn (): Closure => self::checkpointTimeOrderRule()])
+                                            ->rules([
+                                                fn (?Model $record): Closure => self::checkpointTimeOrderRule($record),
+                                                fn (): Closure => self::newDeliveryCheckpointNeedsPointRule(),
+                                            ])
                                             ->mutateRelationshipDataBeforeCreateUsing(fn (array $data, $get): array => self::fillCheckpointRelationshipData($data, $get, isRent: true))
                                             ->mutateRelationshipDataBeforeSaveUsing(fn (array $data, $get): array => self::fillCheckpointRelationshipData($data, $get, isRent: true))
                                             ->columnSpanFull(),
@@ -622,7 +626,7 @@ class TripForm
                                             ->addActionLabel('Thêm mốc hành trình')
                                             ->rules([
                                                 fn (?Model $record): Closure => self::checkpointKmIncreasingRule($record),
-                                                fn (): Closure => self::checkpointTimeOrderRule(),
+                                                fn (?Model $record): Closure => self::checkpointTimeOrderRule($record),
                                                 fn (): Closure => self::newDeliveryCheckpointNeedsPointRule(),
                                             ])
                                             ->mutateRelationshipDataBeforeCreateUsing(fn (array $data, $get): array => self::fillCheckpointRelationshipData($data, $get))
@@ -802,58 +806,23 @@ class TripForm
         };
     }
 
-    public static function checkpointTimeOrderRule(): Closure
+    /**
+     * Kiểm tra thứ tự thời gian, thiếu mốc tiền đề và trùng mốc của chuỗi hành trình.
+     */
+    public static function checkpointTimeOrderRule(?Model $record = null): Closure
     {
-        return function (string $attribute, mixed $value, Closure $fail): void {
-            $rows = collect(is_array($value) ? $value : [])
-                ->filter(fn ($row): bool => is_array($row) && filled($row['occurred_at'] ?? null))
-                ->map(function (array $row): array {
-                    $raw = $row['checkpoint_type'] ?? null;
-                    $type = $raw instanceof CheckpointType
-                        ? $raw
-                        : (is_string($raw) ? CheckpointType::tryFrom($raw) : null);
+        return function (string $attribute, mixed $value, Closure $fail) use ($record): void {
+            $trip = $record instanceof Trip
+                ? $record
+                : ($record instanceof TripCheckpoint ? $record->trip : null);
 
-                    return [
-                        'type' => $type,
-                        'at' => Carbon::parse($row['occurred_at']),
-                    ];
-                });
+            $errors = app(TripCheckpointSequenceValidator::class)->validateRepeaterRows(
+                is_array($value) ? $value : [],
+                $trip,
+            );
 
-            $now = now();
-            foreach ($rows as $row) {
-                if ($row['at']->gt($now)) {
-                    $typeLabel = $row['type']?->getLabel() ?? 'Mốc hành trình';
-                    $fail(sprintf(
-                        'Thời gian mốc "%s" (%s) không được lớn hơn thời gian hiện tại (%s).',
-                        $typeLabel,
-                        $row['at']->format('H:i d/m/Y'),
-                        $now->format('H:i d/m/Y'),
-                    ));
-
-                    return;
-                }
-            }
-
-            $startedAt = $rows
-                ->where('type', CheckpointType::Started)
-                ->sortBy(fn (array $row): int => $row['at']->getTimestamp())
-                ->first()['at'] ?? null;
-
-            if ($startedAt === null) {
-                return;
-            }
-
-            $endAt = $rows
-                ->where('type', CheckpointType::End)
-                ->sortByDesc(fn (array $row): int => $row['at']->getTimestamp())
-                ->first()['at'] ?? null;
-
-            if ($endAt !== null && $endAt->lt($startedAt)) {
-                $fail(sprintf(
-                    'Thời gian mốc kết thúc xe (%s) không được sớm hơn mốc bắt đầu chuyến (%s).',
-                    $endAt->format('H:i d/m/Y'),
-                    $startedAt->format('H:i d/m/Y'),
-                ));
+            foreach ($errors as $error) {
+                $fail($error);
             }
         };
     }
