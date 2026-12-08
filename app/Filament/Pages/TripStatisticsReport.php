@@ -2169,7 +2169,7 @@ class TripStatisticsReport extends Page
                     ->prefixIconColor('info')
                     ->displayFormat('H:i d/m/Y')
                     ->seconds(false)
-                    ->native(false)
+                    ->native()
                     ->live(onBlur: true)
                     ->afterStateUpdated($refreshWaiting),
                 DateTimePicker::make('summary_unloaded_at')
@@ -2178,7 +2178,7 @@ class TripStatisticsReport extends Page
                     ->prefixIconColor('info')
                     ->displayFormat('H:i d/m/Y')
                     ->seconds(false)
-                    ->native(false)
+                    ->native()
                     ->live(onBlur: true)
                     ->afterStateUpdated($refreshWaiting),
                 Placeholder::make('summary_single_durations')
@@ -2246,7 +2246,7 @@ class TripStatisticsReport extends Page
                         ->prefixIconColor('info')
                         ->displayFormat('H:i d/m/Y')
                         ->seconds(false)
-                        ->native(false)
+                        ->native()
                         ->live(onBlur: true)
                         ->afterStateUpdated($refreshWaiting),
                     DateTimePicker::make("delivery_points.{$dp->id}.delivered_at")
@@ -2255,7 +2255,7 @@ class TripStatisticsReport extends Page
                         ->prefixIconColor('info')
                         ->displayFormat('H:i d/m/Y')
                         ->seconds(false)
-                        ->native(false)
+                        ->native()
                         ->live(onBlur: true)
                         ->afterStateUpdated($refreshWaiting),
                     Placeholder::make("dp_{$dp->id}_durations")
@@ -2350,7 +2350,7 @@ class TripStatisticsReport extends Page
                     ->prefixIcon(Heroicon::OutlinedCalendarDays)
                     ->displayFormat('H:i d/m/Y')
                     ->seconds(false)
-                    ->native(false),
+                    ->native(),
                 Grid::make(2)->schema([
                     DateTimePicker::make('summary_loading_at')
                         ->label('Đóng hàng')
@@ -2358,7 +2358,7 @@ class TripStatisticsReport extends Page
                         ->prefixIconColor('info')
                         ->displayFormat('H:i d/m/Y')
                         ->seconds(false)
-                        ->native(false)
+                        ->native()
                         ->live(onBlur: true)
                         ->afterStateUpdated($refreshWaiting),
                     DateTimePicker::make('summary_departed_at')
@@ -2367,7 +2367,7 @@ class TripStatisticsReport extends Page
                         ->prefixIconColor('info')
                         ->displayFormat('H:i d/m/Y')
                         ->seconds(false)
-                        ->native(false)
+                        ->native()
                         ->live(onBlur: true)
                         ->afterStateUpdated($refreshWaiting),
                 ]),

@@ -1041,8 +1041,9 @@ test('editCharge modal displays and saves timestamps for multiple delivery point
     $formData = $component->instance()->mountedActions[0]['data'];
     expect($formData['delivery_points'])->toHaveKey($dp1->id)
         ->and($formData['delivery_points'])->toHaveKey($dp2->id)
-        ->and($formData['delivery_points'][$dp1->id]['arrived_at'])->toBe('2026-10-05 09:00:00')
-        ->and($formData['delivery_points'][$dp2->id]['delivered_at'])->toBe('2026-10-05 11:00:00');
+        // Ô thời gian native (không giây) giữ giá trị dạng Y-m-d H:i.
+        ->and($formData['delivery_points'][$dp1->id]['arrived_at'])->toBe('2026-10-05 09:00')
+        ->and($formData['delivery_points'][$dp2->id]['delivered_at'])->toBe('2026-10-05 11:00');
 
     // Chỉnh sửa thời gian mốc các điểm trả hàng
     $component->setActionData([
