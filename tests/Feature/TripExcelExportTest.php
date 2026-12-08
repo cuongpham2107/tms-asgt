@@ -226,6 +226,14 @@ test('it exports external order with single point to sheet 2 section 1', functio
         'status' => OrderDeliveryPointStatus::Delivered,
     ]);
 
+    // Kế hoạch 11/09 nhưng thực tế đóng hàng 23:50 ngày 10/09
+    TripCheckpoint::create([
+        'trip_id' => $trip->id,
+        'order_id' => $order->id,
+        'checkpoint_type' => CheckpointType::ArrivedPickup,
+        'occurred_at' => Carbon::parse('2026-09-10 23:50:00'),
+    ]);
+
     $service = new TripExcelExportService;
     $spreadsheet = $service->buildSpreadsheet(Trip::where('id', $trip->id));
     $sheet2 = $spreadsheet->getSheet(1);
@@ -234,6 +242,7 @@ test('it exports external order with single point to sheet 2 section 1', functio
     expect($sheet2->getCell('A1')->getValue())->toBe('DỮ LIỆU ĐIỂM ĐÓNG VÀ TRẢ: 1 ĐIỂM');
     expect($sheet2->getCell('A3')->getValue())->toBe('ASGL');
     expect($sheet2->getCell('B3')->getValue())->toBe('ORD-HN-01');
+    expect($sheet2->getCell('C3')->getValue())->toBe('10/09/2026'); // Ngày phát sinh = ngày đóng hàng, không phải ngày kế hoạch
     expect($sheet2->getCell('D3')->getValue())->toBe('20C04357');
     expect((float) $sheet2->getCell('I3')->getValue())->toBe(5.0);
 });

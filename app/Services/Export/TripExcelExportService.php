@@ -2075,7 +2075,8 @@ class TripExcelExportService
 
         $sheet->setCellValue("A{$row}", $order->customer?->code ?? $order->customer?->name ?? '');
         $sheet->setCellValue("B{$row}", $order->order_code);
-        $sheet->setCellValue("C{$row}", $order->planned_loading_at ? $order->planned_loading_at->format('d/m/Y') : '');
+        // Ngày phát sinh = ngày của "Thời gian đóng hàng" (theo yêu cầu điều vận 12/2026)
+        $sheet->setCellValue("C{$row}", $tA ? $tA->format('d/m/Y') : '');
         $sheet->setCellValue("D{$row}", $vehicle?->plate_number ?? '');
         $sheet->setCellValue("E{$row}", $pickupText);
         $sheet->setCellValue("F{$row}", $deliveryText);
@@ -2152,7 +2153,9 @@ class TripExcelExportService
 
             $sheet->setCellValue("A{$currentRow}", $order->customer?->code ?? $order->customer?->name ?? '');
             $sheet->setCellValue("B{$currentRow}", $order->order_code);
-            $sheet->setCellValue("C{$currentRow}", $order->planned_loading_at ? $order->planned_loading_at->format('d/m/Y') : '');
+            // Ngày phát sinh = ngày của "Thời gian đóng hàng" của đơn, giống nhau cho mọi điểm trả
+            $loadingAt = $cpA?->effectiveOccurredAt() ?? $tReq;
+            $sheet->setCellValue("C{$currentRow}", $loadingAt ? $loadingAt->format('d/m/Y') : '');
             $sheet->setCellValue("D{$currentRow}", $isFirst ? ($vehicle?->plate_number ?? '') : '');
             $sheet->setCellValue("E{$currentRow}", $isFirst ? $pickupText : '');
             $sheet->setCellValue("F{$currentRow}", $deliveryText);
