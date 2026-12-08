@@ -197,7 +197,8 @@ class VehicleDispatchTable extends Widget
             'driverName' => VehicleDispatchBoard::getDriverName($vehicle),
             'station' => $station,
             'shift' => VehicleDispatchBoard::getShiftLabel($vehicle),
-            'shiftTrips' => $this->shiftTripsPayload($vehicle),
+            // Sheet Xe thuê mỗi dòng đã là 1 chuyến nên không có danh sách chuyến con.
+            'shiftTrips' => $isRentRow ? [] : $this->shiftTripsPayload($vehicle),
         ];
     }
 

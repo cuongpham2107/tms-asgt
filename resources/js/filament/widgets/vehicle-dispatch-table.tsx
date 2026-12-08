@@ -645,11 +645,14 @@ const DispatchRow = memo(function DispatchRow({
                     type="button"
                     className="cursor-pointer text-left font-semibold text-primary-600 hover:text-primary-500 hover:underline dark:text-primary-400"
                     title={
-                        isExpanded
-                            ? "Thu gọn danh sách chuyến trong ca"
-                            : "Mở rộng xem danh sách chuyến trong ca"
+                        isRent
+                            ? undefined
+                            : isExpanded
+                              ? "Thu gọn danh sách chuyến trong ca"
+                              : "Mở rộng xem danh sách chuyến trong ca"
                     }
-                    onClick={() => onToggleExpand(row.rowKey)}
+                    // Sheet Xe thuê mỗi dòng đã là 1 chuyến: không mở danh sách chuyến con.
+                    onClick={() => !isRent && onToggleExpand(row.rowKey)}
                 >
                     <span dangerouslySetInnerHTML={{ __html: row.bsx }} />
                 </button>
@@ -1792,6 +1795,7 @@ function DispatchTable({
                                         isEvenRow={index % 2 === 0}
                                         isCollapsed={isCollapsed}
                                         isExpanded={
+                                            !isRent &&
                                             expandedVehicles[row.rowKey] === true &&
                                             !isCollapsed
                                         }
