@@ -98,19 +98,20 @@ class OrderChargeCalculator
 
     /**
      * Thêm các phí riêng của khách bật "Tự cộng cho mọi đơn" (VD: bốc xếp theo thùng), khớp điều kiện tuyến nếu có.
-     * Chỉ thay các dòng phí tự động; loại phí kế toán đã chọn/nhập tay thì giữ nguyên, không cộng thêm.
+     * Chỉ thay các dòng phí tự động; mã phí kế toán đã chọn/nhập tay thì giữ nguyên, không cộng thêm.
      */
     public function applyAutoFees(Order $order, OrderCharge $charge): void
     {
         $charge->fees()->where('is_auto', true)->delete();
-        $manualFeeTypeIds = $charge->fees()->pluck('fee_type_id')->all();
+        // Cùng mã = cùng loại phí (VD: "Chi phí bốc xếp" dùng chung nhập tay và bốc xếp riêng của khách), không cộng trùng.
+        $manualFeeCodes = FeeType::query()->whereIn('id', $charge->fees()->select('fee_type_id'))->pluck('code')->all();
 
         FeeType::query()
             ->where('customer_id', $charge->customer_id)
             ->where('is_active', true)
             ->where('auto_apply', true)
             ->where('calc_method', '!=', FeeCalcMethod::Manual)
-            ->whereNotIn('id', $manualFeeTypeIds)
+            ->whereNotIn('code', $manualFeeCodes)
             ->orderBy('sort')
             ->get()
             ->filter(fn (FeeType $feeType): bool => $feeType->matchesRoute($order))

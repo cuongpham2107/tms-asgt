@@ -146,6 +146,19 @@ test('auto fee with route conditions is added only to orders on that route', fun
         ->and(($this->autoFees)($otherPickup))->toBe([]);
 });
 
+test('auto fee is not added when the accountant already entered a shared fee with the same code', function () {
+    $shared = FeeType::create(['code' => 'loading_unloading', 'name' => 'Chi phí bốc xếp', 'sort' => 1]);
+    ($this->rule)(['name' => 'Bốc xếp riêng', 'code' => 'loading_unloading', 'calc_method' => FeeCalcMethod::Fixed, 'amount' => 100_000, 'auto_apply' => true]);
+    $charge = ($this->makeOrder)([$this->alsc]);
+
+    $charge->fees()->where('is_auto', true)->delete();
+    $charge->fees()->create(['fee_type_id' => $shared->id, 'amount' => 100_000]);
+    app(OrderChargeCalculator::class)->calculate($charge->order->fresh(), $charge->fresh());
+
+    expect(($this->autoFees)($charge))->toBe([])
+        ->and((float) $charge->fresh()->other_fees_total)->toBe(100_000.0);
+});
+
 test('recalculating replaces auto fees but keeps a fee the accountant chose and does not double it', function () {
     $packages = ($this->rule)(['name' => 'Bốc xếp', 'code' => 'loading_unloading', 'calc_method' => FeeCalcMethod::PerPackage, 'amount' => 3_750, 'auto_apply' => true]);
     $pallets = ($this->rule)(['name' => 'Kéo hàng', 'code' => 'hauling', 'calc_method' => FeeCalcMethod::PerPallet, 'amount' => 30_000, 'auto_apply' => true]);
