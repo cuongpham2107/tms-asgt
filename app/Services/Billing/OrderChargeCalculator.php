@@ -12,7 +12,6 @@ use App\Models\Order;
 use App\Models\OrderCharge;
 use App\Models\WaitingFeeRate;
 use App\Services\Export\TripExcelExportService;
-use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -370,17 +369,24 @@ class OrderChargeCalculator
                 ? $order->tripCheckpoints
                 : ($order->trip?->checkpoints ?? collect());
 
-            $unloadingLegs = [];
+            $points = [];
             foreach ($deliveryPoints as $dp) {
                 $dpCheckpoints = $checkpoints->where('delivery_point_id', $dp->id);
                 $cpC = $dpCheckpoints->firstWhere('checkpoint_type', CheckpointType::ArrivedDelivery);
                 $cpD = $dpCheckpoints->where('checkpoint_type', CheckpointType::Completed)->last();
-                $tC = $cpC?->effectiveOccurredAt() ?? $dp->arrived_at;
-                $tD = $cpD?->effectiveOccurredAt() ?? $dp->delivered_at;
-
-                $dur = ($tC && $tD) ? (int) abs(Carbon::parse($tD)->second(0)->diffInMinutes(Carbon::parse($tC)->second(0))) : 0;
-                $unloadingLegs[] = $dur;
+                $points[] = [
+                    'location_id' => $dp->location_id,
+                    'arrived_at' => $cpC?->effectiveOccurredAt() ?? $dp->arrived_at,
+                    'delivered_at' => $cpD?->effectiveOccurredAt() ?? $dp->delivered_at,
+                ];
             }
+
+            // Hạ hàng tính phí = chờ vào kho (vượt định mức tuyến) + hạ hàng thực tế — xem TravelTimeFormula.
+            $departedAt = $checkpoints->firstWhere('checkpoint_type', CheckpointType::LeftPickup)?->effectiveOccurredAt();
+            $unloadingLegs = array_column(
+                TravelTimeFormula::deliveryLegs($order->pickup_location_id, $departedAt, $points),
+                'billable_unloading',
+            );
 
             $unloadingMinutes = array_sum($unloadingLegs);
             $billableUnloading = 0;
@@ -392,7 +398,9 @@ class OrderChargeCalculator
                 $row ??= $order->trip_id === null ? [] : ($this->tripSummary
                     ->getTripSummaryRowsFromOrders(Order::query()->whereKey($order->id))
                     ->firstWhere('order_id', $order->id) ?? []);
-                $unloadingMinutes = (int) ($row['raw_time_unloading'] ?? $row['time_unloading'] ?? 0);
+                // Hạ hàng tính phí = hạ hàng thực tế + chờ vào kho (cột M bảng tổng hợp) — xem TravelTimeFormula.
+                $unloadingMinutes = (int) ($row['raw_time_unloading'] ?? $row['time_unloading'] ?? 0)
+                    + (int) ($row['time_warehouse_entry'] ?? 0);
             }
             $unloadingLegs = [$unloadingMinutes];
             $billableUnloading = max(0, $unloadingMinutes - $freeUnloadingMinutes);

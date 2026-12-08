@@ -1382,10 +1382,10 @@ test('trip statistics report and excel export display external_driver_name for r
     $spreadsheet = app(TripExcelExportService::class)
         ->buildSpreadsheetFromRows($component->instance()->getAllRows(), $component->instance()->getFilteredTrips());
 
-    expect($spreadsheet->getSheet(0)->getCell('AA5')->getValue())->toBe('Nguyễn Văn Thuê Ngoài');
+    expect($spreadsheet->getSheet(0)->getCell('AB5')->getValue())->toBe('Nguyễn Văn Thuê Ngoài');
 });
 
-test('summary sheet column Q only displays ACSV, ALSC, NCTS and leaves others empty', function () {
+test('summary sheet column R only displays ACSV, ALSC, NCTS and leaves others empty', function () {
     $service = app(TripExcelExportService::class);
 
     $makeRow = fn (string $code, string $journey, string $warehouse): array => [
@@ -1430,11 +1430,11 @@ test('summary sheet column Q only displays ACSV, ALSC, NCTS and leaves others em
 
     $sheet = $spreadsheet->getSheet(0);
 
-    expect($sheet->getCell('Q5')->getValue())->toBe('ALSC')
-        ->and($sheet->getCell('Q6')->getValue())->toBe('ACSV')
-        ->and($sheet->getCell('Q7')->getValue())->toBe('NCTS')
-        ->and($sheet->getCell('Q8')->getValue())->toBe('')
-        ->and($sheet->getCell('Q9')->getValue())->toBe('');
+    expect($sheet->getCell('R5')->getValue())->toBe('ALSC')
+        ->and($sheet->getCell('R6')->getValue())->toBe('ACSV')
+        ->and($sheet->getCell('R7')->getValue())->toBe('NCTS')
+        ->and($sheet->getCell('R8')->getValue())->toBe('')
+        ->and($sheet->getCell('R9')->getValue())->toBe('');
 });
 
 test('summary sheet duration columns output numeric minutes in Excel', function () {
@@ -1474,16 +1474,16 @@ test('summary sheet duration columns output numeric minutes in Excel', function 
 
     $sheet = $spreadsheet->getSheet(0);
 
-    expect($sheet->getCell('J4')->getValue())->toBe('Thời gian xe đóng hàng (phút)')
-        ->and($sheet->getCell('K4')->getValue())->toBe('Thời gian di chuyển (phút)')
-        ->and($sheet->getCell('L4')->getValue())->toBe('Thời gian vào kho (phút)')
-        ->and($sheet->getCell('O4')->getValue())->toBe('Thời gian cho 1 chuyến hàng (phút)')
-        ->and($sheet->getCell('J5')->getValue())->toBe(0)
-        ->and($sheet->getCell('K5')->getValue())->toBe(60)
-        ->and($sheet->getCell('L5')->getValue())->toBe(30)
-        ->and($sheet->getCell('M5')->getValue())->toBe(60)
-        ->and($sheet->getCell('N5')->getValue())->toBe(150)
-        ->and($sheet->getCell('O5')->getValue())->toBe(150);
+    expect($sheet->getCell('K4')->getValue())->toBe('Thời gian xe đóng hàng (phút)')
+        ->and($sheet->getCell('L4')->getValue())->toBe('Thời gian di chuyển (phút)')
+        ->and($sheet->getCell('M4')->getValue())->toBe('Thời gian vào kho (phút)')
+        ->and($sheet->getCell('P4')->getValue())->toBe('Thời gian cho 1 chuyến hàng (phút)')
+        ->and($sheet->getCell('K5')->getValue())->toBe(0)
+        ->and($sheet->getCell('L5')->getValue())->toBe(60)
+        ->and($sheet->getCell('M5')->getValue())->toBe(30)
+        ->and($sheet->getCell('N5')->getValue())->toBe(60)
+        ->and($sheet->getCell('O5')->getValue())->toBe(150)
+        ->and($sheet->getCell('P5')->getValue())->toBe(150);
 });
 
 test('trip statistics table warehouse column only displays ACSV, ALSC, NCTS and leaves others empty', function () {
@@ -1660,8 +1660,8 @@ test('trip statistics table includes area column and maps PROVINCE to Điểm kh
     $spreadsheet = app(TripExcelExportService::class)
         ->buildSpreadsheetFromRows($filteredByArea->instance()->getAllRows(), $filteredByArea->instance()->getFilteredTrips());
 
-    expect($spreadsheet->getSheet(0)->getCell('Z4')->getValue())->toBe('Khu vực')
-        ->and($spreadsheet->getSheet(0)->getCell('Z5')->getValue())->toBe('Điểm khác');
+    expect($spreadsheet->getSheet(0)->getCell('AA4')->getValue())->toBe('Khu vực')
+        ->and($spreadsheet->getSheet(0)->getCell('AA5')->getValue())->toBe('Điểm khác');
 
     $filteredByArea->call('resetFilters');
     expect($filteredByArea->get('areaId'))->toBeNull();
@@ -1931,28 +1931,28 @@ test('trip excel summary splits km by driver when trip has driver swap', functio
     $spreadsheet = app(TripExcelExportService::class)->buildSpreadsheet(collect([$trip->fresh(['vehicle', 'driver', 'orders.customer', 'orders.area', 'orders.pickupLocation', 'orders.deliveryPoints.location', 'orders.tripCheckpoints', 'checkpoints', 'startLocation.area', 'endLocation.area'])]));
     $sheet = $spreadsheet->getSheet(0);
 
-    expect($sheet->getCell('AA4')->getValue())->toBe('Họ tên lái xe')
-        ->and($sheet->getCell('AB4')->getValue())->toBe('Km có hàng')
-        ->and($sheet->getCell('AC4')->getValue())->toBe('Km không hàng')
-        ->and($sheet->getCell('AD4')->getValue())->toBe('TG chờ (phút)')
-        ->and($sheet->getCell('AE4')->getValue())->toBe('Chi tiết TG chờ')
-        ->and($sheet->getCell('AF4')->getValue())->toBe('Thời gian đảo lái')
-        ->and($sheet->getCell('AG4')->getValue())->toBe('Họ tên lái xe đảo lái')
-        ->and($sheet->getCell('AH4')->getValue())->toBe('Km có hàng')
-        ->and($sheet->getCell('AI4')->getValue())->toBe('Km không hàng')
-        ->and($sheet->getCell('AJ4')->getValue())->toBe('Thời gian nhận ca')
-        ->and($sheet->getCell('AK4')->getValue())->toBe('Thời gian hoàn thành hoặc đảo lái tiếp')
-        ->and($sheet->getCell('AL4')->getValue())->toBe('TG chờ (phút)')
-        ->and($sheet->getCell('AM4')->getValue())->toBe('Chi tiết TG chờ')
-        ->and($sheet->getCell('AA5')->getValue())->toBe('Đỗ Văn Thìn')
-        ->and($sheet->getCell('AB5')->getValue())->toBe(0)
-        ->and((float) $sheet->getCell('AC5')->getValue())->toBe(3.0)
-        ->and($sheet->getCell('AF5')->getValue())->toBe('10/04/2026 09:30')
-        ->and($sheet->getCell('AG5')->getValue())->toBe('Trần Văn Thích')
-        ->and((float) $sheet->getCell('AH5')->getValue())->toBe(6.0)
-        ->and($sheet->getCell('AI5')->getValue())->toBe(0)
-        ->and($sheet->getCell('AJ5')->getValue())->toBe('10/04/2026 09:30')
-        ->and($sheet->getCell('AK5')->getValue())->toBe('10/04/2026 11:30')
+    expect($sheet->getCell('AB4')->getValue())->toBe('Họ tên lái xe')
+        ->and($sheet->getCell('AC4')->getValue())->toBe('Km có hàng')
+        ->and($sheet->getCell('AD4')->getValue())->toBe('Km không hàng')
+        ->and($sheet->getCell('AE4')->getValue())->toBe('TG chờ (phút)')
+        ->and($sheet->getCell('AF4')->getValue())->toBe('Chi tiết TG chờ')
+        ->and($sheet->getCell('AG4')->getValue())->toBe('Thời gian đảo lái')
+        ->and($sheet->getCell('AH4')->getValue())->toBe('Họ tên lái xe đảo lái')
+        ->and($sheet->getCell('AI4')->getValue())->toBe('Km có hàng')
+        ->and($sheet->getCell('AJ4')->getValue())->toBe('Km không hàng')
+        ->and($sheet->getCell('AK4')->getValue())->toBe('Thời gian nhận ca')
+        ->and($sheet->getCell('AL4')->getValue())->toBe('Thời gian hoàn thành hoặc đảo lái tiếp')
+        ->and($sheet->getCell('AM4')->getValue())->toBe('TG chờ (phút)')
+        ->and($sheet->getCell('AN4')->getValue())->toBe('Chi tiết TG chờ')
+        ->and($sheet->getCell('AB5')->getValue())->toBe('Đỗ Văn Thìn')
+        ->and($sheet->getCell('AC5')->getValue())->toBe(0)
+        ->and((float) $sheet->getCell('AD5')->getValue())->toBe(3.0)
+        ->and($sheet->getCell('AG5')->getValue())->toBe('10/04/2026 09:30')
+        ->and($sheet->getCell('AH5')->getValue())->toBe('Trần Văn Thích')
+        ->and((float) $sheet->getCell('AI5')->getValue())->toBe(6.0)
+        ->and($sheet->getCell('AJ5')->getValue())->toBe(0)
+        ->and($sheet->getCell('AK5')->getValue())->toBe('10/04/2026 09:30')
+        ->and($sheet->getCell('AL5')->getValue())->toBe('10/04/2026 11:30')
         ->and($sheet->getColumnDimension('N')->getAutoSize())->toBeFalse()
         ->and($sheet->getColumnDimension('N')->getWidth())->toBeLessThanOrEqual(22.0)
         ->and($sheet->getRowDimension(4)->getRowHeight())->toBeGreaterThan(35.0);
@@ -2050,15 +2050,15 @@ test('trip excel summary supports multi-swap timeline with next swap time and fi
     $spreadsheet = app(TripExcelExportService::class)->buildSpreadsheet(collect([$trip->fresh(['vehicle', 'driver', 'orders.customer', 'orders.area', 'orders.pickupLocation', 'orders.deliveryPoints.location', 'orders.tripCheckpoints', 'checkpoints', 'startLocation.area', 'endLocation.area'])]));
     $sheet = $spreadsheet->getSheet(0);
 
-    expect($sheet->getCell('AK4')->getValue())->toBe('Thời gian hoàn thành hoặc đảo lái tiếp')
-        ->and($sheet->getCell('AN4')->getValue())->toBe('Họ tên lái xe đảo lái 2')
-        ->and($sheet->getCell('AR4')->getValue())->toBe('Thời gian hoàn thành')
-        ->and($sheet->getCell('AA5')->getValue())->toBe('Trần Văn Thích')
-        ->and($sheet->getCell('AF5')->getValue())->toBe('29/11/2026 05:56')
-        ->and($sheet->getCell('AG5')->getValue())->toBe('Tạ Văn Kết')
-        ->and($sheet->getCell('AK5')->getValue())->toBe('29/11/2026 13:39')
-        ->and($sheet->getCell('AN5')->getValue())->toBe('Đỗ Văn Thìn')
-        ->and($sheet->getCell('AR5')->getValue())->toBe('29/11/2026 14:45');
+    expect($sheet->getCell('AL4')->getValue())->toBe('Thời gian hoàn thành hoặc đảo lái tiếp')
+        ->and($sheet->getCell('AO4')->getValue())->toBe('Họ tên lái xe đảo lái 2')
+        ->and($sheet->getCell('AS4')->getValue())->toBe('Thời gian hoàn thành')
+        ->and($sheet->getCell('AB5')->getValue())->toBe('Trần Văn Thích')
+        ->and($sheet->getCell('AG5')->getValue())->toBe('29/11/2026 05:56')
+        ->and($sheet->getCell('AH5')->getValue())->toBe('Tạ Văn Kết')
+        ->and($sheet->getCell('AL5')->getValue())->toBe('29/11/2026 13:39')
+        ->and($sheet->getCell('AO5')->getValue())->toBe('Đỗ Văn Thìn')
+        ->and($sheet->getCell('AS5')->getValue())->toBe('29/11/2026 14:45');
 });
 
 test('trip excel summary displays rented vehicle owner name when available', function () {
@@ -2119,8 +2119,8 @@ test('trip excel summary displays rented vehicle owner name when available', fun
     );
     $sheet = $spreadsheet->getSheet(0);
 
-    expect($sheet->getCell('R5')->getValue())->toBe('Tam Bảo')
-        ->and($sheet->getCell('R6')->getValue())->toBe('Xe thuê');
+    expect($sheet->getCell('S5')->getValue())->toBe('Tam Bảo')
+        ->and($sheet->getCell('S6')->getValue())->toBe('Xe thuê');
 });
 
 test('trip statistics report filters by loading date (time_a) instead of unloading date and returns only the selected calendar date', function () {
@@ -2273,16 +2273,16 @@ test('trip excel export includes trip status column when includeStatusColumn is 
     $withStatusBook = app(TripExcelExportService::class)->buildSpreadsheet($trips, includeStatusColumn: true);
     $withStatusSummary = $withStatusBook->getSheet(0);
     $withStatusEmpty = $withStatusBook->getSheet(2);
-    expect($withStatusSummary->getCell('AN4')->getValue())->toBe('Trạng thái chuyến')
-        ->and($withStatusEmpty->getCell('AN4')->getValue())->toBe('Trạng thái chuyến')
-        ->and($withStatusEmpty->getCell('AN5')->getValue())->toBe('Hoàn thành')
-        ->and($withStatusEmpty->getCell('AN6')->getValue())->toBe('Đã huỷ')
-        ->and($withStatusEmpty->getCell('AN7')->getValue())->toBe('Chưa hoàn thành (Đi giao hàng)');
+    expect($withStatusSummary->getCell('AO4')->getValue())->toBe('Trạng thái chuyến')
+        ->and($withStatusEmpty->getCell('AO4')->getValue())->toBe('Trạng thái chuyến')
+        ->and($withStatusEmpty->getCell('AO5')->getValue())->toBe('Hoàn thành')
+        ->and($withStatusEmpty->getCell('AO6')->getValue())->toBe('Đã huỷ')
+        ->and($withStatusEmpty->getCell('AO7')->getValue())->toBe('Chưa hoàn thành (Đi giao hàng)');
 
     // Mặc định (Bảng kê) không có cột Trạng thái chuyến
     $withoutStatusBook = app(TripExcelExportService::class)->buildSpreadsheet($trips);
-    expect($withoutStatusBook->getSheet(0)->getCell('AN4')->getValue())->toBeNull()
-        ->and($withoutStatusBook->getSheet(2)->getCell('AN4')->getValue())->toBeNull();
+    expect($withoutStatusBook->getSheet(0)->getCell('AO4')->getValue())->toBeNull()
+        ->and($withoutStatusBook->getSheet(2)->getCell('AO4')->getValue())->toBeNull();
 });
 
 test('switching date presets reuses the shared rows cache instead of clearing it', function () {

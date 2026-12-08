@@ -18,10 +18,12 @@ use App\Models\FreightRate;
 use App\Models\Location;
 use App\Models\Order;
 use App\Models\OrderCharge;
+use App\Models\OrderDeliveryPoint;
 use App\Models\Trip;
 use App\Models\TripCheckpoint;
 use App\Models\User;
 use App\Services\Billing\OrderChargeCalculator;
+use App\Services\Billing\TravelTimeFormula;
 use App\Services\Export\BillingStatement\BillingStatementExporter;
 use App\Services\Export\BillingStatement\BillingStatementTemplates;
 use App\Services\Export\TripExcelBatchExportService;
@@ -63,6 +65,7 @@ use Filament\Support\RawJs;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\HtmlString;
 use Livewire\Attributes\Url;
@@ -1633,20 +1636,7 @@ class TripStatisticsReport extends Page
             $tB = $get('summary_departed_at') ? Carbon::parse($get('summary_departed_at')) : null;
             $loading = ($tA && $tB) ? (int) abs($tB->diffInMinutes($tA)) : 0;
 
-            $deliveryPoints = $order->orderedDeliveryPoints();
-            if ($deliveryPoints->count() > 1) {
-                $unloadingLegs = [];
-                foreach ($deliveryPoints as $dp) {
-                    $tC = $get("delivery_points.{$dp->id}.arrived_at") ? Carbon::parse($get("delivery_points.{$dp->id}.arrived_at")) : null;
-                    $tD = $get("delivery_points.{$dp->id}.delivered_at") ? Carbon::parse($get("delivery_points.{$dp->id}.delivered_at")) : null;
-                    $unloadingLegs[] = ($tC && $tD) ? (int) abs($tD->diffInMinutes($tC)) : 0;
-                }
-                $unloading = $unloadingLegs;
-            } else {
-                $tC = $get('summary_arrived_at') ? Carbon::parse($get('summary_arrived_at'))->second(0) : null;
-                $tD = $get('summary_unloaded_at') ? Carbon::parse($get('summary_unloaded_at'))->second(0) : null;
-                $unloading = ($tC && $tD) ? (int) abs($tD->diffInMinutes($tC)) : 0;
-            }
+            $unloading = $this->formBillableUnloading($get, $order, $order->orderedDeliveryPoints());
 
             $draft = (clone $charge)->fill([
                 'surcharge_type' => (string) ($get('surcharge_type') ?? ''),
@@ -1928,6 +1918,73 @@ class TripStatisticsReport extends Page
      *
      * @return array<int, mixed>
      */
+    /**
+     * Tính từng điểm trả theo các mốc đang nhập trên form "Sửa thời gian đơn" (chưa lưu):
+     * mốc đến theo định mức, phút di chuyển, phút chờ vào kho, phút hạ hàng — công thức ở TravelTimeFormula::deliveryLegs().
+     *
+     * @param  Collection<int, OrderDeliveryPoint>  $deliveryPoints
+     * @return list<array{moving: ?int, standard_arrived_at: ?Carbon, warehouse_entry: int, unloading: int, billable_unloading: int}>
+     */
+    private function formDeliveryLegs(Get $get, ?Order $order, Collection $deliveryPoints): array
+    {
+        $parse = fn (?string $value): ?Carbon => $value ? Carbon::parse($value) : null;
+
+        $points = $deliveryPoints->count() > 1
+            ? $deliveryPoints->map(fn (OrderDeliveryPoint $dp): array => [
+                'location_id' => $dp->location_id,
+                'arrived_at' => $parse($get("delivery_points.{$dp->id}.arrived_at")),
+                'delivered_at' => $parse($get("delivery_points.{$dp->id}.delivered_at")),
+            ])->values()->all()
+            : [[
+                'location_id' => $deliveryPoints->first()?->location_id,
+                'arrived_at' => $parse($get('summary_arrived_at')),
+                'delivered_at' => $parse($get('summary_unloaded_at')),
+            ]];
+
+        return TravelTimeFormula::deliveryLegs($order?->pickup_location_id, $parse($get('summary_departed_at')), $points);
+    }
+
+    /**
+     * Phút hạ hàng tính phí giờ chờ theo form (= chờ vào kho + hạ hàng). Nhiều điểm trả → mảng theo từng điểm;
+     * một điểm thiếu mốc Đến nơi / Hạ hàng → null để máy tính phí tự lấy theo dữ liệu đã lưu.
+     *
+     * @param  Collection<int, OrderDeliveryPoint>  $deliveryPoints
+     * @return int|list<int>|null
+     */
+    private function formBillableUnloading(Get $get, ?Order $order, Collection $deliveryPoints): int|array|null
+    {
+        $legs = $this->formDeliveryLegs($get, $order, $deliveryPoints);
+
+        if ($deliveryPoints->count() > 1) {
+            return array_column($legs, 'billable_unloading');
+        }
+
+        return ($get('summary_arrived_at') && $get('summary_unloaded_at')) ? $legs[0]['billable_unloading'] : null;
+    }
+
+    /**
+     * Ô "Vào kho" trong modal: phút chờ vào kho vượt định mức + mốc đến theo định mức (tính vào giờ chờ của khách).
+     *
+     * @param  array{moving: ?int, standard_arrived_at: ?Carbon, warehouse_entry: int}  $leg
+     */
+    private function warehouseEntryPill(array $leg, Closure $duration): string
+    {
+        if ($leg['standard_arrived_at'] === null || $leg['moving'] === null) {
+            return '';
+        }
+
+        $entry = e($duration($leg['warehouse_entry']));
+        $arrival = e($leg['standard_arrived_at']->format('H:i'));
+
+        return <<<HTML
+            <div class="flex items-center gap-1.5" title="Phần vượt định mức tuyến được tính vào giờ chờ hạ hàng của khách">
+                <span class="font-medium text-gray-500 dark:text-gray-400">Vào kho:</span>
+                <span class="inline-flex items-center font-bold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/80 px-2 py-0.5 rounded border border-rose-200 dark:border-rose-800 text-xs">{$entry}</span>
+                <span class="text-gray-400 dark:text-gray-500">đến TB {$arrival}</span>
+            </div>
+        HTML;
+    }
+
     private function chargeSummarySchema(?OrderCharge $charge, int $orderId, ?Closure $refreshWaiting = null, ?Closure $refreshPrice = null): array
     {
         $order = Order::with(['customer', 'pickupLocation', 'deliveryPoints.location', 'tripCheckpoints'])->find($orderId);
@@ -1957,19 +2014,7 @@ class TripStatisticsReport extends Page
             $tB = $get('summary_departed_at') ? Carbon::parse($get('summary_departed_at')) : null;
             $loading = ($tA && $tB) ? (int) abs($tB->diffInMinutes($tA)) : null;
 
-            if ($deliveryPoints->count() > 1) {
-                $unloadingLegs = [];
-                foreach ($deliveryPoints as $dp) {
-                    $tC = $get("delivery_points.{$dp->id}.arrived_at") ? Carbon::parse($get("delivery_points.{$dp->id}.arrived_at")) : null;
-                    $tD = $get("delivery_points.{$dp->id}.delivered_at") ? Carbon::parse($get("delivery_points.{$dp->id}.delivered_at")) : null;
-                    $unloadingLegs[] = ($tC && $tD) ? (int) abs($tD->diffInMinutes($tC)) : 0;
-                }
-                $unloading = $unloadingLegs;
-            } else {
-                $tC = $get('summary_arrived_at') ? Carbon::parse($get('summary_arrived_at'))->second(0) : null;
-                $tD = $get('summary_unloaded_at') ? Carbon::parse($get('summary_unloaded_at'))->second(0) : null;
-                $unloading = ($tC && $tD) ? (int) abs($tD->diffInMinutes($tC)) : null;
-            }
+            $unloading = $this->formBillableUnloading($get, $order, $deliveryPoints);
 
             $draft = (clone $charge)->fill([
                 'surcharge_type' => (string) ($get('surcharge_type') ?? ''),
@@ -2104,13 +2149,14 @@ class TripStatisticsReport extends Page
                 Placeholder::make('summary_single_durations')
                     ->hiddenLabel()
                     ->columnSpanFull()
-                    ->content(function (Get $get) use ($duration): HtmlString {
-                        $tB = $get('summary_departed_at') ? Carbon::parse($get('summary_departed_at')) : null;
+                    ->content(function (Get $get) use ($duration, $order, $deliveryPoints): HtmlString {
                         $tC = $get('summary_arrived_at') ? Carbon::parse($get('summary_arrived_at')) : null;
                         $tD = $get('summary_unloaded_at') ? Carbon::parse($get('summary_unloaded_at')) : null;
+                        $leg = $this->formDeliveryLegs($get, $order, $deliveryPoints)[0];
 
-                        $travel = $duration(($tB && $tC) ? (int) abs($tC->diffInMinutes($tB)) : null);
+                        $travel = $duration($leg['moving']);
                         $unloading = $duration(($tC && $tD) ? (int) abs($tD->diffInMinutes($tC)) : null);
+                        $entryPill = $this->warehouseEntryPill($leg, $duration);
 
                         return new HtmlString(<<<HTML
                             <div class="flex items-center justify-between gap-4 rounded-lg bg-gray-50/80 dark:bg-gray-800/50 px-3.5 py-1.5 text-xs border border-gray-200/80 dark:border-gray-700/60 -mt-1">
@@ -2125,6 +2171,7 @@ class TripStatisticsReport extends Page
                                         {$travel}
                                     </span>
                                 </div>
+                                {$entryPill}
                                 <div class="flex items-center gap-1.5">
                                     <span class="inline-flex items-center gap-1 font-medium text-gray-500 dark:text-gray-400">
                                         <svg class="w-3.5 h-3.5 text-amber-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -2179,36 +2226,14 @@ class TripStatisticsReport extends Page
                     Placeholder::make("dp_{$dp->id}_durations")
                         ->hiddenLabel()
                         ->columnSpanFull()
-                        ->content(function (Get $get) use ($duration, $dp, $idx, $deliveryPoints): HtmlString {
-                            $cursor = $get('summary_departed_at') ? Carbon::parse($get('summary_departed_at'))->second(0) : null;
-                            $travelMins = null;
-                            $unloadingMins = null;
+                        ->content(function (Get $get) use ($duration, $idx, $deliveryPoints, $order): HtmlString {
+                            $leg = $this->formDeliveryLegs($get, $order, $deliveryPoints)[$idx];
+                            $dp = $deliveryPoints->values()[$idx];
+                            $hasUnloading = $get("delivery_points.{$dp->id}.arrived_at") && $get("delivery_points.{$dp->id}.delivered_at");
 
-                            foreach ($deliveryPoints as $i => $item) {
-                                $itemArrived = $get("delivery_points.{$item->id}.arrived_at") ? Carbon::parse($get("delivery_points.{$item->id}.arrived_at"))->second(0) : null;
-                                $itemDelivered = $get("delivery_points.{$item->id}.delivered_at") ? Carbon::parse($get("delivery_points.{$item->id}.delivered_at"))->second(0) : null;
-
-                                if ($i === $idx) {
-                                    $travelMins = ($cursor !== null && $itemArrived !== null)
-                                        ? ($itemArrived->gt($cursor) ? (int) $cursor->diffInMinutes($itemArrived) : 0)
-                                        : null;
-                                    $unloadingMins = ($itemArrived !== null && $itemDelivered !== null)
-                                        ? ($itemDelivered->gt($itemArrived) ? (int) $itemArrived->diffInMinutes($itemDelivered) : 0)
-                                        : null;
-
-                                    break;
-                                }
-
-                                if ($itemArrived !== null && ($cursor === null || $itemArrived->gt($cursor))) {
-                                    $cursor = $itemArrived;
-                                }
-                                if ($itemDelivered !== null && ($cursor === null || $itemDelivered->gt($cursor))) {
-                                    $cursor = $itemDelivered;
-                                }
-                            }
-
-                            $travel = $duration($travelMins);
-                            $unloading = $duration($unloadingMins);
+                            $travel = $duration($leg['moving']);
+                            $unloading = $duration($hasUnloading ? $leg['unloading'] : null);
+                            $entryPill = $this->warehouseEntryPill($leg, $duration);
 
                             return new HtmlString(<<<HTML
                                 <div class="flex items-center justify-between gap-4 rounded-lg bg-gray-50/80 dark:bg-gray-800/50 px-3.5 py-1.5 text-xs border border-gray-200/80 dark:border-gray-700/60 -mt-1">
@@ -2223,6 +2248,7 @@ class TripStatisticsReport extends Page
                                             {$travel}
                                         </span>
                                     </div>
+                                    {$entryPill}
                                     <div class="flex items-center gap-1.5">
                                         <span class="inline-flex items-center gap-1 font-medium text-gray-500 dark:text-gray-400">
                                             <svg class="w-3.5 h-3.5 text-amber-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -2244,39 +2270,17 @@ class TripStatisticsReport extends Page
                 $deliveryPointFields[] = Placeholder::make('summary_totals')
                     ->hiddenLabel()
                     ->columnSpanFull()
-                    ->content(function (Get $get) use ($duration, $deliveryPoints): HtmlString {
-                        $totalMins = 0;
-                        $hasTravel = false;
-                        $totalUnload = 0;
-                        $hasUnload = false;
-                        $cursor = $get('summary_departed_at') ? Carbon::parse($get('summary_departed_at'))->second(0) : null;
+                    ->content(function (Get $get) use ($duration, $deliveryPoints, $order): HtmlString {
+                        $legs = $this->formDeliveryLegs($get, $order, $deliveryPoints);
+                        $movingLegs = array_filter(array_column($legs, 'moving'), fn (?int $minutes): bool => $minutes !== null);
+                        $totalEntry = array_sum(array_column($legs, 'warehouse_entry'));
+                        $hasUnload = $deliveryPoints->contains(fn (OrderDeliveryPoint $dp): bool => $get("delivery_points.{$dp->id}.arrived_at") && $get("delivery_points.{$dp->id}.delivered_at"));
 
-                        foreach ($deliveryPoints as $dp) {
-                            $tC = $get("delivery_points.{$dp->id}.arrived_at") ? Carbon::parse($get("delivery_points.{$dp->id}.arrived_at"))->second(0) : null;
-                            $tD = $get("delivery_points.{$dp->id}.delivered_at") ? Carbon::parse($get("delivery_points.{$dp->id}.delivered_at"))->second(0) : null;
-
-                            if ($cursor !== null && $tC !== null) {
-                                if ($tC->gt($cursor)) {
-                                    $totalMins += (int) $cursor->diffInMinutes($tC);
-                                }
-                                $hasTravel = true;
-                            }
-                            if ($tC !== null && ($cursor === null || $tC->gt($cursor))) {
-                                $cursor = $tC;
-                            }
-                            if ($tC !== null && $tD !== null) {
-                                if ($tD->gt($tC)) {
-                                    $totalUnload += (int) $tC->diffInMinutes($tD);
-                                }
-                                $hasUnload = true;
-                            }
-                            if ($tD !== null && ($cursor === null || $tD->gt($cursor))) {
-                                $cursor = $tD;
-                            }
+                        $travelStr = $movingLegs !== [] ? $duration(array_sum($movingLegs)) : '—';
+                        if ($totalEntry > 0) {
+                            $travelStr .= ' (+'.$duration($totalEntry).' vào kho)';
                         }
-
-                        $travelStr = $hasTravel ? $duration($totalMins) : '—';
-                        $unloadStr = $hasUnload ? $duration($totalUnload) : '—';
+                        $unloadStr = $hasUnload ? $duration(array_sum(array_column($legs, 'unloading'))) : '—';
 
                         return new HtmlString(<<<HTML
                             <div class="flex items-center justify-between rounded-xl bg-linear-to-r from-sky-50/70 via-gray-50/80 to-amber-50/70 dark:from-sky-950/20 dark:via-gray-800/40 dark:to-amber-950/20 px-4 py-2.5 border border-gray-200 dark:border-gray-700 mt-1">

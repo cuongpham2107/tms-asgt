@@ -887,7 +887,8 @@ class TripForm
 
     /**
      * Gợi ý thời gian cho mốc hành trình mới: tăng +1 phút so với mốc liền trước (nếu đã có mốc),
-     * hoặc lấy thời gian bắt đầu chuyến / hiện tại cho mốc đầu tiên.
+     * hoặc cho mốc đầu tiên lấy lần lượt: thời gian bắt đầu chuyến → thời gian kế hoạch (đóng hàng)
+     * của đơn trong chuyến → hiện tại.
      */
     private static function defaultCheckpointOccurredAt(callable $get, string $repeaterName, ?Model $record): string
     {
@@ -918,6 +919,7 @@ class TripForm
         $fallback = collect([
             $get('../../started_at'),
             $record instanceof Trip ? $record->started_at : null,
+            $record instanceof Trip ? $record->orders()->min('planned_loading_at') : null,
             now(),
         ])->first(fn ($value): bool => filled($value));
 

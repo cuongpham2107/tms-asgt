@@ -226,10 +226,10 @@ test('dispatchForTrips splits into chunked batch jobs, builds identical 3-sheet 
     for ($row = 5; $row <= 7; $row++) {
         expect($asyncSpreadsheet->getSheet(0)->getCell("B{$row}")->getValue())
             ->toBe($syncSpreadsheet->getSheet(0)->getCell("B{$row}")->getValue())
-            ->and($asyncSpreadsheet->getSheet(0)->getCell("J{$row}")->getValue())
-            ->toBe($syncSpreadsheet->getSheet(0)->getCell("J{$row}")->getValue())
-            ->and($asyncSpreadsheet->getSheet(0)->getCell("L{$row}")->getValue())
-            ->toBe($syncSpreadsheet->getSheet(0)->getCell("L{$row}")->getValue());
+            ->and($asyncSpreadsheet->getSheet(0)->getCell("K{$row}")->getValue())
+            ->toBe($syncSpreadsheet->getSheet(0)->getCell("K{$row}")->getValue())
+            ->and($asyncSpreadsheet->getSheet(0)->getCell("M{$row}")->getValue())
+            ->toBe($syncSpreadsheet->getSheet(0)->getCell("M{$row}")->getValue());
     }
     expect($asyncSpreadsheet->getSheet(0)->getCell('B8')->getValue())->toBeNull();
 

@@ -173,23 +173,24 @@ test('it exports trip summary sheet with hhhk order details and journey', functi
     expect($sheet1->getCell('B5')->getValue())->toBe('ORD-HHHK-01');
     expect($sheet1->getCell('D5')->getValue())->toBe('20C04357');
     expect($sheet1->getCell('E5')->getValue())->toBe('ASG -> ALSC'); // Hành trình ghép
-    expect($sheet1->getCell('J5')->getValue())->toBe(30); // 8:45 - 8:15 = 30 phút
-    expect($sheet1->getCell('K5')->getValue())->toBe(30); // 9:15 - 8:45 = 30 phút (không có định mức tuyến -> lấy thực tế)
-    expect($sheet1->getCell('L5')->getValue())->toBe(0); // Thời gian vào kho = 0
-    expect($sheet1->getCell('M5')->getValue())->toBe(30); // 9:45 - 9:15 = 30 phút
-    expect($sheet1->getCell('O5')->getValue())->toBe(90); // Tổng = 90 phút
-    expect($sheet1->getCell('P5')->getValue())->toBe('ASGL');
-    expect($sheet1->getCell('Q5')->getValue())->toBe('ALSC');
-    expect($sheet1->getCell('R5')->getValue())->toBe('Xe công ty');
-    expect((int) $sheet1->getCell('V5')->getValue())->toBe(12);
-    expect($sheet1->getCell('AA5')->getValue())->toBe('Đặng Ngọc Lợi');
-    expect((float) $sheet1->getCell('AB5')->getValue())->toBe(25.5);
-    expect((float) $sheet1->getCell('AC5')->getValue())->toBe(5.0);
-    // Chuyến không đảo lái: AD hiện tổng TG chờ cả chuyến (90'), AE hiện chi tiết Đóng + Di chuyển + Hạ, các cột đảo lái để trống
-    expect($sheet1->getCell('AD5')->getValue())->toBe(90);
-    expect($sheet1->getCell('AE5')->getValue())->toBe("Đóng 08:15–08:45 (30') + Di chuyển 08:45–09:15 (30') + Hạ 09:15–09:45 (30')");
-    expect($sheet1->getCell('AF5')->getValue())->toBe('');
-    expect($sheet1->getCell('AL5')->getValue())->toBe('');
+    expect($sheet1->getCell('H5')->getValue())->toBe('10/09/2026 09:15'); // Không có định mức -> lấy mốc đến thực tế
+    expect($sheet1->getCell('K5')->getValue())->toBe(30); // 8:45 - 8:15 = 30 phút
+    expect($sheet1->getCell('L5')->getValue())->toBe(30); // 9:15 - 8:45 = 30 phút (không có định mức tuyến -> lấy thực tế)
+    expect($sheet1->getCell('M5')->getValue())->toBe(0); // Thời gian vào kho = 0
+    expect($sheet1->getCell('N5')->getValue())->toBe(30); // 9:45 - 9:15 = 30 phút
+    expect($sheet1->getCell('P5')->getValue())->toBe(90); // Tổng = 90 phút
+    expect($sheet1->getCell('Q5')->getValue())->toBe('ASGL');
+    expect($sheet1->getCell('R5')->getValue())->toBe('ALSC');
+    expect($sheet1->getCell('S5')->getValue())->toBe('Xe công ty');
+    expect((int) $sheet1->getCell('W5')->getValue())->toBe(12);
+    expect($sheet1->getCell('AB5')->getValue())->toBe('Đặng Ngọc Lợi');
+    expect((float) $sheet1->getCell('AC5')->getValue())->toBe(25.5);
+    expect((float) $sheet1->getCell('AD5')->getValue())->toBe(5.0);
+    // Chuyến không đảo lái: AE hiện tổng TG chờ cả chuyến (90'), AF hiện chi tiết Đóng + Di chuyển + Hạ, các cột đảo lái để trống
+    expect($sheet1->getCell('AE5')->getValue())->toBe(90);
+    expect($sheet1->getCell('AF5')->getValue())->toBe("Đóng 08:15–08:45 (30') + Di chuyển 08:45–09:15 (30') + Hạ 09:15–09:45 (30')");
+    expect($sheet1->getCell('AG5')->getValue())->toBe('');
+    expect($sheet1->getCell('AM5')->getValue())->toBe('');
 });
 
 test('it exports external order with single point to sheet 2 section 1', function () {

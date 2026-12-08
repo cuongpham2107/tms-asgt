@@ -27,7 +27,6 @@ use App\Models\Vehicle;
 use App\Models\WaitingFeeRate;
 use App\Services\Billing\OrderChargeCalculator;
 use App\Services\Export\TripExcelExportService;
-use App\Services\Km\DriverMonthlyKmReportService;
 use App\Services\Km\TripSwapTimelineService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -124,18 +123,18 @@ test('single-driver trip keeps classic waiting time formula on excel and monthly
 
     $sheet = app(TripExcelExportService::class)->buildSpreadsheet(collect([loadTripForExport($trip)]))->getSheet(0);
 
-    expect($sheet->getCell('J5')->getValue())->toBe(40)
-        ->and($sheet->getCell('K5')->getValue())->toBe(40)
-        ->and($sheet->getCell('L5')->getValue())->toBe(0)
-        ->and($sheet->getCell('M5')->getValue())->toBe(50)
-        ->and($sheet->getCell('O5')->getValue())->toBe(130)
-        ->and($sheet->getCell('AD4')->getValue())->toBe('TG chờ (phút)')
-        ->and($sheet->getCell('AD5')->getValue())->toBe(130)
-        ->and($sheet->getCell('AE4')->getValue())->toBe('Chi tiết TG chờ')
-        ->and($sheet->getCell('AE5')->getValue())->toBe("Đóng 08:00–08:40 (40') + Di chuyển 08:40–09:20 (40') + Hạ 09:20–10:10 (50')")
-        ->and($sheet->getCell('AF5')->getValue())->toBe('')
+    expect($sheet->getCell('K5')->getValue())->toBe(40)
+        ->and($sheet->getCell('L5')->getValue())->toBe(40)
+        ->and($sheet->getCell('M5')->getValue())->toBe(0)
+        ->and($sheet->getCell('N5')->getValue())->toBe(50)
+        ->and($sheet->getCell('P5')->getValue())->toBe(130)
+        ->and($sheet->getCell('AE4')->getValue())->toBe('TG chờ (phút)')
+        ->and($sheet->getCell('AE5')->getValue())->toBe(130)
+        ->and($sheet->getCell('AF4')->getValue())->toBe('Chi tiết TG chờ')
+        ->and($sheet->getCell('AF5')->getValue())->toBe("Đóng 08:00–08:40 (40') + Di chuyển 08:40–09:20 (40') + Hạ 09:20–10:10 (50')")
         ->and($sheet->getCell('AG5')->getValue())->toBe('')
-        ->and($sheet->getCell('AL5')->getValue())->toBe('');
+        ->and($sheet->getCell('AH5')->getValue())->toBe('')
+        ->and($sheet->getCell('AM5')->getValue())->toBe('');
 
     $details = Livewire::test(DriverMonthlyKmTable::class)->instance()->loadDetails('today', '2026-11-29');
     $stmt = collect($details['statement'])->firstWhere('code', 'ASG-SINGLE-01');
@@ -230,28 +229,28 @@ test('swap during unloading with overnight shift gap keeps vehicle trip duration
     // 2. Excel Sheet 1
     $sheet = app(TripExcelExportService::class)->buildSpreadsheet(collect([loadTripForExport($trip)]))->getSheet(0);
 
-    expect($sheet->getCell('J5')->getValue())->toBe(80)
-        ->and($sheet->getCell('K5')->getValue())->toBe(65)
-        ->and($sheet->getCell('L5')->getValue())->toBe(0)
-        ->and($sheet->getCell('M5')->getValue())->toBe(856) // giữ nguyên thực tế xe, không trừ 175' giao ca
-        ->and($sheet->getCell('O5')->getValue())->toBe(1001) // 80 + 65 + 856
-        ->and($sheet->getCell('AA5')->getValue())->toBe('Hà Đình Thảo')
-        ->and($sheet->getCell('AD4')->getValue())->toBe('TG chờ (phút)')
-        ->and($sheet->getCell('AD5')->getValue())->toBe(482) // 80 + 65 + 337
-        ->and($sheet->getCell('AE4')->getValue())->toBe('Chi tiết TG chờ')
-        ->and($sheet->getCell('AE5')->getValue())->toBe("Đóng 21:29–22:49 (80') + Di chuyển 22:49–23:54 (65') + Hạ 28/11 23:54–29/11 05:31 (337')")
-        ->and($sheet->getCell('AF4')->getValue())->toBe('Thời gian đảo lái')
-        ->and($sheet->getCell('AF5')->getValue())->toBe('29/11/2026 05:31')
-        ->and($sheet->getCell('AG4')->getValue())->toBe('Họ tên lái xe đảo lái')
-        ->and($sheet->getCell('AG5')->getValue())->toBe('Nguyễn Văn Nam')
-        ->and($sheet->getCell('AJ4')->getValue())->toBe('Thời gian nhận ca')
-        ->and($sheet->getCell('AJ5')->getValue())->toBe('29/11/2026 08:26')
-        ->and($sheet->getCell('AK4')->getValue())->toBe('Thời gian hoàn thành hoặc đảo lái tiếp')
-        ->and($sheet->getCell('AK5')->getValue())->toBe('29/11/2026 14:10')
-        ->and($sheet->getCell('AL4')->getValue())->toBe('TG chờ (phút)')
-        ->and($sheet->getCell('AL5')->getValue())->toBe(344) // 08:26 -> 14:10
-        ->and($sheet->getCell('AM4')->getValue())->toBe('Chi tiết TG chờ')
-        ->and($sheet->getCell('AM5')->getValue())->toBe("Hạ 08:26–14:10 (344')");
+    expect($sheet->getCell('K5')->getValue())->toBe(80)
+        ->and($sheet->getCell('L5')->getValue())->toBe(65)
+        ->and($sheet->getCell('M5')->getValue())->toBe(0)
+        ->and($sheet->getCell('N5')->getValue())->toBe(856) // giữ nguyên thực tế xe, không trừ 175' giao ca
+        ->and($sheet->getCell('P5')->getValue())->toBe(1001) // 80 + 65 + 856
+        ->and($sheet->getCell('AB5')->getValue())->toBe('Hà Đình Thảo')
+        ->and($sheet->getCell('AE4')->getValue())->toBe('TG chờ (phút)')
+        ->and($sheet->getCell('AE5')->getValue())->toBe(482) // 80 + 65 + 337
+        ->and($sheet->getCell('AF4')->getValue())->toBe('Chi tiết TG chờ')
+        ->and($sheet->getCell('AF5')->getValue())->toBe("Đóng 21:29–22:49 (80') + Di chuyển 22:49–23:54 (65') + Hạ 28/11 23:54–29/11 05:31 (337')")
+        ->and($sheet->getCell('AG4')->getValue())->toBe('Thời gian đảo lái')
+        ->and($sheet->getCell('AG5')->getValue())->toBe('29/11/2026 05:31')
+        ->and($sheet->getCell('AH4')->getValue())->toBe('Họ tên lái xe đảo lái')
+        ->and($sheet->getCell('AH5')->getValue())->toBe('Nguyễn Văn Nam')
+        ->and($sheet->getCell('AK4')->getValue())->toBe('Thời gian nhận ca')
+        ->and($sheet->getCell('AK5')->getValue())->toBe('29/11/2026 08:26')
+        ->and($sheet->getCell('AL4')->getValue())->toBe('Thời gian hoàn thành hoặc đảo lái tiếp')
+        ->and($sheet->getCell('AL5')->getValue())->toBe('29/11/2026 14:10')
+        ->and($sheet->getCell('AM4')->getValue())->toBe('TG chờ (phút)')
+        ->and($sheet->getCell('AM5')->getValue())->toBe(344) // 08:26 -> 14:10
+        ->and($sheet->getCell('AN4')->getValue())->toBe('Chi tiết TG chờ')
+        ->and($sheet->getCell('AN5')->getValue())->toBe("Hạ 08:26–14:10 (344')");
 
     // 3. Phí chờ KHÁCH HÀNG giữ nguyên không trừ khoảng trống giao ca (loading=80, unloading=856)
     WaitingFeeRate::create([
@@ -349,17 +348,17 @@ test('swap during travel (left_pickup -> driver_swap -> arrived_delivery) keeps 
 
     $sheet = app(TripExcelExportService::class)->buildSpreadsheet(collect([loadTripForExport($trip)]))->getSheet(0);
 
-    expect($sheet->getCell('J5')->getValue())->toBe(506)
-        ->and($sheet->getCell('K5')->getValue())->toBe(146) // giữ nguyên thực tế xe (05:53 -> 08:19), không trừ 111' giao ca
-        ->and($sheet->getCell('L5')->getValue())->toBe(0)
-        ->and($sheet->getCell('M5')->getValue())->toBe(95)
-        ->and($sheet->getCell('O5')->getValue())->toBe(747) // 506 + 146 + 95
-        ->and($sheet->getCell('AD5')->getValue())->toBe(514) // 506 đóng + 8 di chuyển (05:53 -> 06:01)
-        ->and($sheet->getCell('AE5')->getValue())->toBe("Đóng 16/11 21:27–17/11 05:53 (506') + Di chuyển 05:53–06:01 (8')")
-        ->and($sheet->getCell('AJ5')->getValue())->toBe('17/11/2026 07:52')
-        ->and($sheet->getCell('AK5')->getValue())->toBe('17/11/2026 09:54')
-        ->and($sheet->getCell('AL5')->getValue())->toBe(122) // 27 di chuyển (07:52 -> 08:19) + 95 hạ
-        ->and($sheet->getCell('AM5')->getValue())->toBe("Di chuyển 07:52–08:19 (27') + Hạ 08:19–09:54 (95')");
+    expect($sheet->getCell('K5')->getValue())->toBe(506)
+        ->and($sheet->getCell('L5')->getValue())->toBe(146) // giữ nguyên thực tế xe (05:53 -> 08:19), không trừ 111' giao ca
+        ->and($sheet->getCell('M5')->getValue())->toBe(0)
+        ->and($sheet->getCell('N5')->getValue())->toBe(95)
+        ->and($sheet->getCell('P5')->getValue())->toBe(747) // 506 + 146 + 95
+        ->and($sheet->getCell('AE5')->getValue())->toBe(514) // 506 đóng + 8 di chuyển (05:53 -> 06:01)
+        ->and($sheet->getCell('AF5')->getValue())->toBe("Đóng 16/11 21:27–17/11 05:53 (506') + Di chuyển 05:53–06:01 (8')")
+        ->and($sheet->getCell('AK5')->getValue())->toBe('17/11/2026 07:52')
+        ->and($sheet->getCell('AL5')->getValue())->toBe('17/11/2026 09:54')
+        ->and($sheet->getCell('AM5')->getValue())->toBe(122) // 27 di chuyển (07:52 -> 08:19) + 95 hạ
+        ->and($sheet->getCell('AN5')->getValue())->toBe("Di chuyển 07:52–08:19 (27') + Hạ 08:19–09:54 (95')");
 });
 
 test('swap during loading (arrived_pickup -> driver_swap -> left_pickup) keeps raw loading on column J and excludes unmanned gap from per-driver waiting', function () {
@@ -421,16 +420,16 @@ test('swap during loading (arrived_pickup -> driver_swap -> left_pickup) keeps r
 
     $sheet = app(TripExcelExportService::class)->buildSpreadsheet(collect([loadTripForExport($trip)]))->getSheet(0);
 
-    expect($sheet->getCell('J5')->getValue())->toBe(611) // giữ nguyên thực tế xe (22:33 -> 08:44), không trừ 106' giao ca
-        ->and($sheet->getCell('K5')->getValue())->toBe(16)
-        ->and($sheet->getCell('L5')->getValue())->toBe(0)
-        ->and($sheet->getCell('M5')->getValue())->toBe(6)
-        ->and($sheet->getCell('O5')->getValue())->toBe(633)
-        ->and($sheet->getCell('AD5')->getValue())->toBe(464) // 22:33 -> 06:17
-        ->and($sheet->getCell('AJ5')->getValue())->toBe('17/11/2026 08:03')
-        ->and($sheet->getCell('AK5')->getValue())->toBe('17/11/2026 09:06')
-        ->and($sheet->getCell('AL5')->getValue())->toBe(63) // 41 đóng + 16 di chuyển + 6 hạ
-        ->and($sheet->getCell('AM5')->getValue())->toBe("Đóng 08:03–08:44 (41') + Di chuyển 08:44–09:00 (16') + Hạ 09:00–09:06 (6')");
+    expect($sheet->getCell('K5')->getValue())->toBe(611) // giữ nguyên thực tế xe (22:33 -> 08:44), không trừ 106' giao ca
+        ->and($sheet->getCell('L5')->getValue())->toBe(16)
+        ->and($sheet->getCell('M5')->getValue())->toBe(0)
+        ->and($sheet->getCell('N5')->getValue())->toBe(6)
+        ->and($sheet->getCell('P5')->getValue())->toBe(633)
+        ->and($sheet->getCell('AE5')->getValue())->toBe(464) // 22:33 -> 06:17
+        ->and($sheet->getCell('AK5')->getValue())->toBe('17/11/2026 08:03')
+        ->and($sheet->getCell('AL5')->getValue())->toBe('17/11/2026 09:06')
+        ->and($sheet->getCell('AM5')->getValue())->toBe(63) // 41 đóng + 16 di chuyển + 6 hạ
+        ->and($sheet->getCell('AN5')->getValue())->toBe("Đóng 08:03–08:44 (41') + Di chuyển 08:44–09:00 (16') + Hạ 09:00–09:06 (6')");
 });
 
 test('multi-swap with direct in-shift handover and shift-gap handover splits waiting time accurately across 3 drivers', function () {
@@ -487,33 +486,33 @@ test('multi-swap with direct in-shift handover and shift-gap handover splits wai
 
     $sheet = app(TripExcelExportService::class)->buildSpreadsheet(collect([loadTripForExport($trip)]))->getSheet(0);
 
-    expect($sheet->getCell('J5')->getValue())->toBe(30)
-        ->and($sheet->getCell('K5')->getValue())->toBe(120) // giữ nguyên thực tế xe (08:30 -> 10:30), không trừ 60' giao ca
-        ->and($sheet->getCell('L5')->getValue())->toBe(0)
-        ->and($sheet->getCell('M5')->getValue())->toBe(105) // 30 + 75 (swap 2 gap = 0)
-        ->and($sheet->getCell('O5')->getValue())->toBe(255)
-        ->and($sheet->getCell('AA5')->getValue())->toBe('Lái Một')
-        ->and($sheet->getCell('AD5')->getValue())->toBe(60) // 30 đóng + 30 di chuyển (08:30 -> 09:00)
-        ->and($sheet->getCell('AE5')->getValue())->toBe("Đóng 08:00–08:30 (30') + Di chuyển 08:30–09:00 (30')")
-        ->and($sheet->getCell('AG5')->getValue())->toBe('Lái Hai')
-        ->and($sheet->getCell('AJ5')->getValue())->toBe('29/11/2026 10:00')
-        ->and($sheet->getCell('AK4')->getValue())->toBe('Thời gian hoàn thành hoặc đảo lái tiếp')
-        ->and($sheet->getCell('AK5')->getValue())->toBe('29/11/2026 11:00')
-        ->and($sheet->getCell('AL5')->getValue())->toBe(60) // 30 di chuyển (10:00 -> 10:30) + 30 hạ (10:30 -> 11:00)
-        ->and($sheet->getCell('AM5')->getValue())->toBe("Di chuyển 10:00–10:30 (30') + Hạ 10:30–11:00 (30')")
-        ->and($sheet->getCell('AN4')->getValue())->toBe('Họ tên lái xe đảo lái 2')
-        ->and($sheet->getCell('AN5')->getValue())->toBe('Lái Ba')
-        ->and($sheet->getCell('AQ4')->getValue())->toBe('Thời gian nhận ca')
-        ->and($sheet->getCell('AQ5')->getValue())->toBe('29/11/2026 11:00')
-        ->and($sheet->getCell('AR4')->getValue())->toBe('Thời gian hoàn thành')
-        ->and($sheet->getCell('AR5')->getValue())->toBe('29/11/2026 12:15')
-        ->and($sheet->getCell('AS4')->getValue())->toBe('TG chờ (phút)')
-        ->and($sheet->getCell('AS5')->getValue())->toBe(75)
-        ->and($sheet->getCell('AT4')->getValue())->toBe('Chi tiết TG chờ')
-        ->and($sheet->getCell('AT5')->getValue())->toBe("Hạ 11:00–12:15 (75')");
+    expect($sheet->getCell('K5')->getValue())->toBe(30)
+        ->and($sheet->getCell('L5')->getValue())->toBe(120) // giữ nguyên thực tế xe (08:30 -> 10:30), không trừ 60' giao ca
+        ->and($sheet->getCell('M5')->getValue())->toBe(0)
+        ->and($sheet->getCell('N5')->getValue())->toBe(105) // 30 + 75 (swap 2 gap = 0)
+        ->and($sheet->getCell('P5')->getValue())->toBe(255)
+        ->and($sheet->getCell('AB5')->getValue())->toBe('Lái Một')
+        ->and($sheet->getCell('AE5')->getValue())->toBe(60) // 30 đóng + 30 di chuyển (08:30 -> 09:00)
+        ->and($sheet->getCell('AF5')->getValue())->toBe("Đóng 08:00–08:30 (30') + Di chuyển 08:30–09:00 (30')")
+        ->and($sheet->getCell('AH5')->getValue())->toBe('Lái Hai')
+        ->and($sheet->getCell('AK5')->getValue())->toBe('29/11/2026 10:00')
+        ->and($sheet->getCell('AL4')->getValue())->toBe('Thời gian hoàn thành hoặc đảo lái tiếp')
+        ->and($sheet->getCell('AL5')->getValue())->toBe('29/11/2026 11:00')
+        ->and($sheet->getCell('AM5')->getValue())->toBe(60) // 30 di chuyển (10:00 -> 10:30) + 30 hạ (10:30 -> 11:00)
+        ->and($sheet->getCell('AN5')->getValue())->toBe("Di chuyển 10:00–10:30 (30') + Hạ 10:30–11:00 (30')")
+        ->and($sheet->getCell('AO4')->getValue())->toBe('Họ tên lái xe đảo lái 2')
+        ->and($sheet->getCell('AO5')->getValue())->toBe('Lái Ba')
+        ->and($sheet->getCell('AR4')->getValue())->toBe('Thời gian nhận ca')
+        ->and($sheet->getCell('AR5')->getValue())->toBe('29/11/2026 11:00')
+        ->and($sheet->getCell('AS4')->getValue())->toBe('Thời gian hoàn thành')
+        ->and($sheet->getCell('AS5')->getValue())->toBe('29/11/2026 12:15')
+        ->and($sheet->getCell('AT4')->getValue())->toBe('TG chờ (phút)')
+        ->and($sheet->getCell('AT5')->getValue())->toBe(75)
+        ->and($sheet->getCell('AU4')->getValue())->toBe('Chi tiết TG chờ')
+        ->and($sheet->getCell('AU5')->getValue())->toBe("Hạ 11:00–12:15 (75')");
 });
 
-test('route travel time benchmark splits travel column K and warehouse entry column L while swap waiting sums to total trip duration', function () {
+test('route travel time benchmark splits travel column L and warehouse entry column M while swap waiting sums to total trip duration', function () {
     RouteTravelTime::create([
         'from_location_id' => $this->pickup->id,
         'to_location_id' => $this->delivery->id,
@@ -576,18 +575,22 @@ test('route travel time benchmark splits travel column K and warehouse entry col
 
     $sheet = app(TripExcelExportService::class)->buildSpreadsheet(collect([loadTripForExport($trip)]))->getSheet(0);
 
-    expect($sheet->getCell('J5')->getValue())->toBe(102)
-        ->and($sheet->getCell('K5')->getValue())->toBe(60)
-        ->and($sheet->getCell('L5')->getValue())->toBe(415)
-        ->and($sheet->getCell('M5')->getValue())->toBe(23)
-        ->and($sheet->getCell('O5')->getValue())->toBe(600)
-        ->and($sheet->getCell('AD5')->getValue())->toBe(210)
-        ->and($sheet->getCell('AE5')->getValue())->toBe("Đóng 14:00–15:42 (102') + Di chuyển 15:42–17:30 (108')")
-        ->and($sheet->getCell('AL5')->getValue())->toBe(390)
-        ->and($sheet->getCell('AM5')->getValue())->toBe("Di chuyển 17:30–23:37 (367') + Hạ 30/11 23:37–01/12 00:00 (23')");
+    // H = xe chạy 15:42 + định mức 60' (thực tế 475' vượt định mức nên lấy định mức)
+    expect($sheet->getCell('H4')->getValue())->toBe('Thời gian di chuyển trung bình')
+        ->and($sheet->getCell('H5')->getValue())->toBe('30/11/2026 16:42')
+        ->and($sheet->getCell('I5')->getValue())->toBe('30/11/2026 23:37')
+        ->and($sheet->getCell('K5')->getValue())->toBe(102)
+        ->and($sheet->getCell('L5')->getValue())->toBe(60)
+        ->and($sheet->getCell('M5')->getValue())->toBe(415)
+        ->and($sheet->getCell('N5')->getValue())->toBe(23)
+        ->and($sheet->getCell('P5')->getValue())->toBe(600)
+        ->and($sheet->getCell('AE5')->getValue())->toBe(210)
+        ->and($sheet->getCell('AF5')->getValue())->toBe("Đóng 14:00–15:42 (102') + Di chuyển 15:42–17:30 (108')")
+        ->and($sheet->getCell('AM5')->getValue())->toBe(390)
+        ->and($sheet->getCell('AN5')->getValue())->toBe("Di chuyển 17:30–23:37 (367') + Hạ 30/11 23:37–01/12 00:00 (23')");
 });
 
-test('multi-point order splits travel column K and warehouse entry column L leg-by-leg using route benchmarks', function () {
+test('multi-point order splits travel column L and warehouse entry column M leg-by-leg using route benchmarks', function () {
     $drop2 = Location::create(['code' => 'SEV', 'name' => 'SEV', 'lat' => 21.25, 'lng' => 105.9, 'loc_type' => 'delivery', 'is_active' => true]);
 
     // Chặng 1: ALSB -> NBA chuẩn 30', thực tế 44' -> K1 = 30', L1 = 14'
@@ -629,10 +632,10 @@ test('multi-point order splits travel column K and warehouse entry column L leg-
 
     $sheet = app(TripExcelExportService::class)->buildSpreadsheet(collect([loadTripForExport($trip)]))->getSheet(0);
 
-    expect($sheet->getCell('J5')->getValue())->toBe(141)
-        ->and($sheet->getCell('K5')->getValue())->toBe(40)
-        ->and($sheet->getCell('L5')->getValue())->toBe(14)
-        ->and($sheet->getCell('M5')->getValue())->toBe(167)
-        ->and($sheet->getCell('O5')->getValue())->toBe(362)
-        ->and($sheet->getCell('AD5')->getValue())->toBe(362);
+    expect($sheet->getCell('K5')->getValue())->toBe(141)
+        ->and($sheet->getCell('L5')->getValue())->toBe(40)
+        ->and($sheet->getCell('M5')->getValue())->toBe(14)
+        ->and($sheet->getCell('N5')->getValue())->toBe(167)
+        ->and($sheet->getCell('P5')->getValue())->toBe(362)
+        ->and($sheet->getCell('AE5')->getValue())->toBe(362);
 });

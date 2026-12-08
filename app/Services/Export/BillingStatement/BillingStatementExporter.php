@@ -9,6 +9,7 @@ use App\Models\Order;
 use App\Models\OrderChargeFee;
 use App\Models\OrderDeliveryPoint;
 use App\Services\Billing\OrderChargeCalculator;
+use App\Services\Billing\TravelTimeFormula;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
@@ -177,7 +178,15 @@ class BillingStatementExporter
             ->implode('; ');
 
         $rawLoading = $row['raw_time_loading'] ?? $row['time_loading'] ?? null;
+        // Hạ hàng tính phí = hạ hàng thực tế + chờ vào kho (vượt định mức tuyến) — xem TravelTimeFormula.
         $rawUnloading = $row['raw_time_unloading'] ?? $row['time_unloading'] ?? null;
+        $rawUnloading = $rawUnloading === null ? null : (int) $rawUnloading + (int) ($row['time_warehouse_entry'] ?? 0);
+        $timeDeparted = $this->carbon($row['time_b'] ?? null);
+        $standardArrived = TravelTimeFormula::standardArrival(
+            $timeDeparted,
+            isset($row['time_moving']) ? (int) $row['time_moving'] : null,
+            $this->carbon($row['time_c'] ?? null),
+        );
 
         $waits = $charge === null ? null : $this->calculator->previewWaiting(
             $order,
@@ -208,12 +217,12 @@ class BillingStatementExporter
             'chargeable_weight_kg' => $this->sumWeights($charge?->delivery_notes, 'chargeable_weight'),
             'actual_weight_kg' => $this->sumWeights($charge?->delivery_notes, 'actual_weight'),
             'time_loading' => $timeLoading,
-            'time_departed' => $this->carbon($row['time_b'] ?? null),
-            'time_arrived' => $this->carbon($row['time_c'] ?? null),
+            'time_departed' => $timeDeparted,
+            'time_arrived' => $standardArrived,
             'time_unloaded' => $timeUnloaded,
             'unload_date' => $timeUnloaded?->copy()->startOfDay(),
             'duration_loading' => $rawLoading,
-            'duration_travel' => $row['time_travel'] ?? null,
+            'duration_travel' => $row['time_moving'] ?? $row['time_travel'] ?? null,
             'duration_unloading' => $rawUnloading,
             'wait_loading' => $waits['billable_loading'] ?? null,
             'wait_unloading' => $waits['billable_unloading'] ?? null,
@@ -250,29 +259,28 @@ class BillingStatementExporter
         }
 
         $checkpoints = $order->tripCheckpoints->isNotEmpty() ? $order->tripCheckpoints : ($order->trip?->checkpoints ?? collect());
-        $cursor = $values['time_departed'] instanceof Carbon ? $values['time_departed']->copy()->second(0) : null;
+        $timelines = $points->map(function (OrderDeliveryPoint $point) use ($checkpoints): array {
+            $pointCheckpoints = $checkpoints->where('delivery_point_id', $point->id);
+
+            return [
+                'location_id' => $point->location_id,
+                'arrived_at' => $this->carbon($pointCheckpoints->firstWhere('checkpoint_type', CheckpointType::ArrivedDelivery)?->effectiveOccurredAt() ?? $point->arrived_at),
+                'delivered_at' => $this->carbon($pointCheckpoints->where('checkpoint_type', CheckpointType::Completed)->last()?->effectiveOccurredAt() ?? $point->delivered_at),
+            ];
+        })->all();
+
+        // Giờ đến / TG di chuyển / TG hạ hàng theo định mức tuyến — công thức ở TravelTimeFormula::deliveryLegs().
+        $departedAt = $values['time_departed'] instanceof Carbon ? $values['time_departed'] : null;
+        $legs = TravelTimeFormula::deliveryLegs($order->pickup_location_id, $departedAt, $timelines);
         $rows = [];
 
         foreach ($points as $index => $point) {
-            $pointCheckpoints = $checkpoints->where('delivery_point_id', $point->id);
-            $arrived = $this->carbon($pointCheckpoints->firstWhere('checkpoint_type', CheckpointType::ArrivedDelivery)?->effectiveOccurredAt() ?? $point->arrived_at);
-            $unloaded = $this->carbon($pointCheckpoints->where('checkpoint_type', CheckpointType::Completed)->last()?->effectiveOccurredAt() ?? $point->delivered_at);
-            $arrivedMin = $arrived?->copy()->second(0);
-            $unloadedMin = $unloaded?->copy()->second(0);
-
-            $travel = ($cursor !== null && $arrivedMin !== null)
-                ? ($arrivedMin->gt($cursor) ? (int) $cursor->diffInMinutes($arrivedMin) : 0)
-                : null;
-            $unloading = ($arrivedMin !== null && $unloadedMin !== null)
-                ? ($unloadedMin->gt($arrivedMin) ? (int) $arrivedMin->diffInMinutes($unloadedMin) : 0)
-                : null;
-
-            if ($arrivedMin !== null && ($cursor === null || $arrivedMin->gt($cursor))) {
-                $cursor = $arrivedMin;
-            }
-            if ($unloadedMin !== null && ($cursor === null || $unloadedMin->gt($cursor))) {
-                $cursor = $unloadedMin;
-            }
+            $leg = $legs[$index];
+            $unloaded = $timelines[$index]['delivered_at'];
+            $hasUnloading = $timelines[$index]['arrived_at'] !== null && $unloaded !== null;
+            $unloading = $hasUnloading ? $leg['billable_unloading'] : null;
+            $arrived = $leg['standard_arrived_at'];
+            $travel = $leg['moving'];
 
             $pointValues = [
                 'stt' => $values['stt'],

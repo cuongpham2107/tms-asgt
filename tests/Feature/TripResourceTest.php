@@ -25,6 +25,7 @@ use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\Export\TripExcelExportService;
 use App\Services\Trip\DeliveryProgressSyncService;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Permission;
@@ -939,6 +940,31 @@ test('new checkpoint occurred_at defaults to previous checkpoint plus one minute
     };
 
     expect($method->invoke(null, $getSubsequent, 'checkpoints', null))->toBe('2026-11-18 14:26');
+});
+
+test('first checkpoint occurred_at falls back to the order planned time when the trip has no start time', function () {
+    $method = new ReflectionMethod(TripForm::class, 'defaultCheckpointOccurredAt');
+    $area = Area::create(['code' => 'NBA', 'name' => 'Nội Bài', 'is_active' => true]);
+    $customer = Customer::create(['code' => 'CUST-PLAN', 'name' => 'Khách kế hoạch']);
+    $vehicle = Vehicle::create(['plate_number' => '29C-77777', 'vehicle_type' => VehicleType::Normal, 'owner' => 'ASGT', 'is_active' => true, 'status' => VehicleStatus::On, 'type' => VehicleOwnerType::Company]);
+    $trip = Trip::create(['trip_code' => 'TRIP-PLAN', 'vehicle_id' => $vehicle->id, 'status' => TripStatus::Started]);
+
+    foreach (['ORD-PLAN-1' => '2026-11-03 07:15'] as $code => $plannedAt) {
+        Order::create([
+            'order_code' => $code,
+            'trip_id' => $trip->id,
+            'area_id' => $area->id,
+            'customer_id' => $customer->id,
+            'created_by' => User::first()->id,
+            'planned_loading_at' => Carbon::parse($plannedAt),
+            'pickup_address' => 'Pickup',
+            'status' => OrderStatus::Sent,
+        ]);
+    }
+
+    $get = fn (string $key): mixed => $key === '../../checkpoints' ? [] : null;
+
+    expect($method->invoke(null, $get, 'checkpoints', $trip->fresh()))->toBe('2026-11-03 07:15');
 });
 
 test('ListTrips showMineOnly button filters trips with orders or empty runs created by current user', function () {

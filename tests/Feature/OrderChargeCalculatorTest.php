@@ -17,6 +17,7 @@ use App\Models\Location;
 use App\Models\Order;
 use App\Models\OrderCharge;
 use App\Models\OrderDeliveryPoint;
+use App\Models\RouteTravelTime;
 use App\Models\Trip;
 use App\Models\TripCheckpoint;
 use App\Models\User;
@@ -267,6 +268,35 @@ test('waiting minutes come from loading and unloading checkpoints', function (ar
     // Chưa phân biệt kiểu chờ: khách chỉ có dòng "nổ máy" vẫn dùng dòng đó
     'chỉ có dòng nổ máy' => [['waiting_mode' => WaitingFeeRate::MODE_ENGINE_ON]],
 ]);
+
+test('travel time beyond the route benchmark is billed to the customer as unloading wait', function () {
+    WaitingFeeRate::create([
+        'customer_id' => $this->customer->id,
+        'tiers' => [['tonnage' => 5, 'fee' => 50_000, 'free_minutes' => 60]],
+        'fee_block_minutes' => 60,
+        'grace_minutes' => 19,
+    ]);
+    RouteTravelTime::create(['from_location_id' => $this->pickup->id, 'to_location_id' => $this->delivery->id, 'standard_minutes' => 10, 'is_active' => true]);
+
+    $order = ($this->makeOrder)();
+
+    foreach ([
+        [CheckpointType::ArrivedPickup, '2026-10-21 10:00'],
+        [CheckpointType::LeftPickup, '2026-10-21 12:30'],
+        [CheckpointType::ArrivedDelivery, '2026-10-21 14:00'],
+        [CheckpointType::Completed, '2026-10-21 14:30'],
+    ] as [$type, $at]) {
+        TripCheckpoint::create(['trip_id' => $this->trip->id, 'order_id' => $order->id, 'checkpoint_type' => $type, 'occurred_at' => Carbon::parse($at)]);
+    }
+
+    $charge = app(OrderChargeCalculator::class)->calculate($order);
+
+    // Di chuyển thực tế 90', định mức 10' → chờ vào kho 80' cộng vào hạ hàng: 80' + 30' = 110'.
+    // Tính tiền: đóng 150' − 60' = 90' + hạ 110' − 60' = 50' ⇒ 140' = 2 block + 20' (> 19') ⇒ 3 block.
+    expect($charge->waiting_minutes)->toBe(140)
+        ->and((float) $charge->waiting_fee)->toBe(150_000.0)
+        ->and(app(OrderChargeCalculator::class)->explainWaiting($order, $charge))->toContain("Đóng hàng 150' + hạ hàng 110'");
+});
 
 test('loading and unloading deduct their own free minutes when both waiting rows exist', function () {
     // CLC/SDV: miễn phí đóng hàng ở SDV 4 giờ, hạ hàng ở NBA 2 giờ
