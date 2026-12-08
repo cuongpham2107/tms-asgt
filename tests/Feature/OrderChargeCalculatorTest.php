@@ -694,6 +694,49 @@ test('adding a waiting fee rate later fills the waiting fee of unlocked charges 
         ->and((float) $locked->fresh()->waiting_fee)->toBe(0.0);
 });
 
+test('adding a route travel benchmark later recalculates the waiting fee of unlocked charges', function () {
+    WaitingFeeRate::create([
+        'customer_id' => $this->customer->id,
+        'tiers' => [['tonnage' => 5, 'fee' => 50_000, 'free_minutes' => 60]],
+        'fee_block_minutes' => 60,
+        'grace_minutes' => 19,
+    ]);
+
+    $orderWithWaiting = function (): Order {
+        $order = ($this->makeOrder)();
+        foreach ([
+            [CheckpointType::ArrivedPickup, '2026-10-21 10:00'],
+            [CheckpointType::LeftPickup, '2026-10-21 12:30'],
+            [CheckpointType::ArrivedDelivery, '2026-10-21 14:00'],
+            [CheckpointType::Completed, '2026-10-21 14:30'],
+        ] as [$type, $at]) {
+            TripCheckpoint::create(['trip_id' => $order->trip_id, 'order_id' => $order->id, 'checkpoint_type' => $type, 'occurred_at' => Carbon::parse($at)]);
+        }
+
+        return $order;
+    };
+
+    $calculator = app(OrderChargeCalculator::class);
+    $open = $calculator->calculate($orderWithWaiting());
+    $locked = $calculator->calculate($orderWithWaiting());
+    $locked->update(['exported_at' => now()]);
+    // Kế toán đã sửa tay từ trước khi đổi định mức: vẫn giữ nguyên
+    $editedEarlier = $calculator->calculate($orderWithWaiting());
+    $editedEarlier->update(['manually_updated_at' => now()->subDay()]);
+
+    // Chưa có định mức: đóng 150' − 60' = 90' ⇒ 2 block
+    expect($open->waiting_minutes)->toBe(90)
+        ->and((float) $open->waiting_fee)->toBe(100_000.0);
+
+    RouteTravelTime::create(['from_location_id' => $this->pickup->id, 'to_location_id' => $this->delivery->id, 'standard_minutes' => 10, 'is_active' => true]);
+
+    // Có định mức 10': chờ vào kho 80' + hạ 30' = 110' − 60' = 50' ⇒ 140' = 3 block; cước khoá / sửa tay giữ nguyên
+    expect($open->fresh()->waiting_minutes)->toBe(140)
+        ->and((float) $open->fresh()->waiting_fee)->toBe(150_000.0)
+        ->and((float) $locked->fresh()->waiting_fee)->toBe(100_000.0)
+        ->and((float) $editedEarlier->fresh()->waiting_fee)->toBe(100_000.0);
+});
+
 test('adding a freight price later prices unlocked charges that had no price', function () {
     $order = ($this->makeOrder)(['chargeable_weight' => 8]);
     $charge = app(OrderChargeCalculator::class)->calculate($order);
