@@ -337,6 +337,33 @@ test('missing price can be added to the price table from the charge modal', func
         ->and($this->charge->fresh()->freight_rate_id)->toBe($rate->id);
 });
 
+test('changing the destination zone in the price modal loads that route\'s existing prices', function () {
+    $vsip = BillingZone::create(['code' => 'KCN VSIP BẮC NINH', 'name' => 'KCN VSIP BẮC NINH']);
+    FreightRate::create([
+        'customer_id' => $this->rate->customer_id,
+        'origin_zone_id' => $this->rate->origin_zone_id,
+        'destination_zone_id' => $vsip->id,
+        'cargo_type' => CargoType::Gcr,
+        'prices' => ['5' => 2_000_000, '8' => 2_500_000],
+    ]);
+    $empty = BillingZone::create(['code' => 'CHƯA CÓ GIÁ', 'name' => 'Chưa có giá']);
+
+    $page = ($this->page)()->mountAction([
+        TestAction::make('editCharge')->arguments(['orderId' => $this->order->id]),
+        TestAction::make('addFreightRate')->schemaComponent('base_price'),
+    ]);
+
+    // KeyValue giữ state dạng danh sách [key, value].
+    $prices = fn (): array => collect($page->get('mountedActions.1.data.prices'))->mapWithKeys(fn (array $row): array => [(string) $row['key'] => $row['value']])->all();
+
+    $page->set('mountedActions.1.data.destination_zone_id', $vsip->id);
+    expect($prices())->toBe(['5' => 2_000_000, '8' => 2_500_000]);
+
+    // Tuyến chưa có giá: chỉ còn bậc tải của đơn để kế toán nhập.
+    $page->set('mountedActions.1.data.destination_zone_id', $empty->id);
+    expect(array_keys($prices()))->toBe([5]);
+});
+
 test('legend chips filter the external tab by charge status', function () {
     $page = ($this->page)();
 

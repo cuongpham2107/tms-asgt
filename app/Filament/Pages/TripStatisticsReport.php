@@ -8,6 +8,7 @@ use App\Enums\FreightPricingMethod;
 use App\Enums\FreightRateType;
 use App\Enums\OrderType;
 use App\Enums\SurchargeType;
+use App\Enums\VehicleType;
 use App\Filament\Resources\Customers\Schemas\CustomerForm;
 use App\Filament\Resources\FreightRates\Schemas\FreightRateForm;
 use App\Filament\Resources\Orders\Schemas\OrderForm;
@@ -1465,6 +1466,40 @@ class TripStatisticsReport extends Page
             return null;
         };
 
+        // Bậc tải + đơn giá đang nhập trên form cước (modal cha), luôn giữ trong bảng giá để kế toán bổ sung.
+        $orderTier = function (): array {
+            $chargeForm = collect($this->mountedActions)->firstWhere('name', 'editCharge')['data'] ?? [];
+            $tonnage = $chargeForm['chargeable_tonnage'] ?? null;
+            $basePrice = $chargeForm['base_price'] ?? null;
+
+            return filled($tonnage) ? [FreightRate::tonnageKey($tonnage) => filled($basePrice) ? (float) $basePrice : null] : [];
+        };
+
+        // Đổi khách / tuyến / loại hàng / loại hình / loại xe trong modal → nạp giá của đúng bảng giá sẽ được lưu (nếu đã có).
+        $loadMatchingRate = function (Get $get, Set $set) use ($orderTier): void {
+            $rateType = $get('rate_type');
+            $rateType = $rateType instanceof FreightRateType ? $rateType->value : (string) $rateType;
+            $cargoType = $get('cargo_type');
+
+            $rate = FreightRate::query()
+                ->where('customer_id', $get('customer_id'))
+                ->where('origin_zone_id', $get('origin_zone_id'))
+                ->where('destination_zone_id', $get('destination_zone_id'))
+                ->where('cargo_type', $cargoType instanceof CargoType ? $cargoType->value : $cargoType)
+                ->where('rate_type', $rateType === 'Chuẩn' ? '' : $rateType)
+                ->where('vehicle_type', $get('vehicle_type') instanceof VehicleType ? $get('vehicle_type')->value : $get('vehicle_type'))
+                ->where('effective_from', $get('effective_from'))
+                ->where('effective_to', $get('effective_to'))
+                ->first();
+
+            $set('prices', ($rate?->prices ?? []) + $orderTier());
+            $set('range_prices', $rate?->range_prices ?? []);
+            if ($rate !== null) {
+                $set('pricing_method', $rate->pricing_method instanceof FreightPricingMethod ? $rate->pricing_method->value : $rate->pricing_method);
+                $set('notes', $rate->notes);
+            }
+        };
+
         return Action::make($name)
             ->icon(fn (Get $get): Heroicon => blank($get('freight_rate_id')) && $findExistingRate() === null ? Heroicon::OutlinedPlusCircle : Heroicon::OutlinedPencilSquare)
             ->tooltip(fn (Get $get): string => blank($get('freight_rate_id')) && $findExistingRate() === null ? 'Thêm đơn giá vào bảng giá' : 'Thêm / bổ sung bậc tải vào bảng giá')
@@ -1475,7 +1510,7 @@ class TripStatisticsReport extends Page
                 ->map(fn (Location $location): string => "Địa điểm {$location->code} chưa thuộc khu vực nào — khu vực chọn bên dưới sẽ được gán luôn.")
                 ->implode(' ') ?: null)
             ->modalSubmitActionLabel('Lưu đơn giá')
-            ->schema(fn (Schema $schema): Schema => FreightRateForm::configure($schema))
+            ->schema(fn (Schema $schema): Schema => FreightRateForm::configure($schema, $loadMatchingRate))
             ->fillForm(function (Get $get) use ($charge, $order, $customerId, $pZone, $dZone, $findExistingRate): array {
                 $existingRate = $findExistingRate();
                 $tonnage = $get('chargeable_tonnage');

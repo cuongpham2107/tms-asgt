@@ -7,6 +7,7 @@ use App\Enums\FreightPricingMethod;
 use App\Enums\FreightRateType;
 use App\Enums\VehicleType;
 use App\Models\Location;
+use Closure;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\KeyValue;
 use Filament\Forms\Components\Repeater;
@@ -21,45 +22,51 @@ use Filament\Support\RawJs;
 
 class FreightRateForm
 {
-    public static function configure(Schema $schema): Schema
+    /**
+     * @param  Closure|null  $onRouteChanged  Gọi khi đổi khách / tuyến / loại hàng / loại hình / loại xe (modal ở form cước dùng để nạp giá đã có).
+     */
+    public static function configure(Schema $schema, ?Closure $onRouteChanged = null): Schema
     {
+        // Đổi các ô xác định bảng giá → báo ra ngoài (chỉ khi có $onRouteChanged; trang bảng giá giữ nguyên).
+        $watch = fn (Select $select): Select => $onRouteChanged === null ? $select : $select->live()->afterStateUpdated($onRouteChanged);
+
         return $schema
             ->components([
                 Section::make('Tuyến & khách hàng')
                     ->columns(2)
                     ->columnSpanFull()
                     ->schema([
-                        Select::make('customer_id')
+                        $watch(Select::make('customer_id')
                             ->label('Khách hàng')
                             ->relationship('customer', 'code')
                             ->searchable(['code', 'name'])
                             ->preload()
-                            ->required(),
-                        FreightRateType::select('rate_type')
-                            ->label('Loại hình tính cước'),
-                        self::zoneSelect('origin_zone_id', 'originZone', 'Khu vực điểm đi'),
-                        self::zoneSelect('destination_zone_id', 'destinationZone', 'Khu vực điểm đến'),
+                            ->required()),
+                        $watch(FreightRateType::select('rate_type')
+                            ->label('Loại hình tính cước')),
+                        $watch(self::zoneSelect('origin_zone_id', 'originZone', 'Khu vực điểm đi')),
+                        $watch(self::zoneSelect('destination_zone_id', 'destinationZone', 'Khu vực điểm đến')),
                     ]),
                 Section::make('Giá')
                     ->columns(2)
                     ->columnSpanFull()
                     ->schema([
-                        Select::make('cargo_type')
+                        $watch(Select::make('cargo_type')
                             ->label('Loại hàng')
                             ->options(CargoType::class)
                             ->default(CargoType::Gcr)
-                            ->required(),
+                            ->required()),
                         Select::make('pricing_method')
                             ->label('Phương thức tính giá')
                             ->options(FreightPricingMethod::class)
                             ->default(FreightPricingMethod::ByVehicle->value)
                             ->required()
                             ->live(),
-                        Select::make('vehicle_type')
+                        $watch(Select::make('vehicle_type')
                             ->label('Loại xe')
                             ->options(VehicleType::class)
                             ->placeholder('Mọi loại xe')
-                            ->visible(fn (Get $get): bool => ($get('pricing_method') instanceof FreightPricingMethod ? $get('pricing_method')->value : $get('pricing_method')) !== FreightPricingMethod::ByWeightRange->value),
+                            ->visible(fn (Get $get): bool => ($get('pricing_method') instanceof FreightPricingMethod ? $get('pricing_method')->value : $get('pricing_method')) !== FreightPricingMethod::ByWeightRange->value)),
                         KeyValue::make('prices')
                             ->label('Đơn giá theo tải trọng xe')
                             ->keyLabel('Tải trọng xe (tấn)')
