@@ -641,12 +641,15 @@ class VehicleDispatchBoard extends Page implements HasTable
                         'orders.customer',
                     ])
                     ->orderByRaw("CASE
-                        WHEN status IN ({$runningSql}) THEN 1
                         WHEN status = '".TripStatus::Pending->value."' THEN 2
-                        WHEN status = '".TripStatus::Completed->value."' THEN 3
-                        ELSE 4
+                        ELSE 1
                     END ASC")
-                    ->orderByRaw('COALESCE(started_at, created_at) ASC')
+                    ->orderByRaw('COALESCE(started_at, completed_at, created_at) ASC')
+                    ->orderByRaw("CASE
+                        WHEN status = '".TripStatus::Completed->value."' THEN 1
+                        WHEN status IN ({$runningSql}) THEN 2
+                        ELSE 3
+                    END ASC")
                     ->orderBy('id', 'asc');
             },
         ])->find($this->selectedVehicleIdForTrip);
@@ -696,12 +699,15 @@ class VehicleDispatchBoard extends Page implements HasTable
                 'orders.customer',
             ])
             ->orderByRaw("CASE
-                WHEN status IN ({$runningSql}) THEN 1
                 WHEN status = '".TripStatus::Pending->value."' THEN 2
-                WHEN status = '".TripStatus::Completed->value."' THEN 3
-                ELSE 4
+                ELSE 1
             END ASC")
-            ->orderByRaw('COALESCE(started_at, created_at) ASC')
+            ->orderByRaw('COALESCE(started_at, completed_at, created_at) ASC')
+            ->orderByRaw("CASE
+                WHEN status = '".TripStatus::Completed->value."' THEN 1
+                WHEN status IN ({$runningSql}) THEN 2
+                ELSE 3
+            END ASC")
             ->orderBy('id', 'asc')
             ->get();
     }
@@ -719,39 +725,42 @@ class VehicleDispatchBoard extends Page implements HasTable
     }
 
     /**
-     * Sắp xếp danh sách chuyến trong ca theo mức độ ưu tiên trạng thái và thời gian.
+     * Sắp xếp danh sách chuyến trong ca tăng dần theo thời gian thực tế (chuyến sáng -> chuyến chiều -> chuyến đang dở),
+     * chuyến chờ chạy (chưa bắt đầu) xếp cuối cùng để đánh số Chuyến 1, Chuyến 2, Chuyến 3 thuận theo trình tự chạy.
      *
      * @param  Collection<int, Trip>  $trips
      * @return Collection<int, Trip>
      */
     public static function sortTripsForShift(Collection $trips): Collection
     {
+        $runningStatuses = self::runningTripStatuses();
+
         return $trips
             ->reject(fn (Trip $trip): bool => $trip->status === TripStatus::Cancelled)
-            ->sort(function (Trip $a, Trip $b) {
-                $pA = self::getTripPriority($a);
-                $pB = self::getTripPriority($b);
+            ->sort(function (Trip $a, Trip $b) use ($runningStatuses): int {
+                $pendingA = $a->status === TripStatus::Pending ? 1 : 0;
+                $pendingB = $b->status === TripStatus::Pending ? 1 : 0;
 
-                if ($pA !== $pB) {
-                    return $pA <=> $pB;
+                if ($pendingA !== $pendingB) {
+                    return $pendingA <=> $pendingB;
                 }
 
-                if ($a->status === TripStatus::Completed && $b->status === TripStatus::Completed) {
-                    $completedA = $a->completed_at ?? $a->started_at ?? $a->created_at;
-                    $completedB = $b->completed_at ?? $b->started_at ?? $b->created_at;
-
-                    if ($completedA && $completedB && ! $completedA->equalTo($completedB)) {
-                        return $completedB->lessThan($completedA) ? -1 : 1;
-                    }
-
-                    return $b->id <=> $a->id;
-                }
-
-                $timeA = $a->started_at ?? $a->created_at;
-                $timeB = $b->started_at ?? $b->created_at;
+                $timeA = $a->started_at ?? $a->completed_at ?? $a->created_at;
+                $timeB = $b->started_at ?? $b->completed_at ?? $b->created_at;
 
                 if ($timeA && $timeB && ! $timeA->equalTo($timeB)) {
                     return $timeA->lessThan($timeB) ? -1 : 1;
+                }
+
+                $rank = static fn (Trip $trip): int => match (true) {
+                    $trip->status === TripStatus::Completed => 1,
+                    in_array($trip->status, $runningStatuses, true) => 2,
+                    default => 3,
+                };
+
+                $rankDiff = $rank($a) <=> $rank($b);
+                if ($rankDiff !== 0) {
+                    return $rankDiff;
                 }
 
                 return $a->id <=> $b->id;

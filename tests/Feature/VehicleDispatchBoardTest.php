@@ -418,8 +418,8 @@ test('vehicle dispatch board shows list of all trips in the day when clicking ve
     $todayTrips = $page->getTodayTripsForVehicle($vehicle);
 
     expect($todayTrips)->toHaveCount(2)
-        ->and($todayTrips->first()->trip_code)->toBe('TRIP-TODAY-002')
-        ->and($todayTrips->last()->trip_code)->toBe('TRIP-TODAY-001')
+        ->and($todayTrips->first()->trip_code)->toBe('TRIP-TODAY-001')
+        ->and($todayTrips->last()->trip_code)->toBe('TRIP-TODAY-002')
         ->and(VehicleDispatchBoard::getTodayTripsCount($vehicle))->toBe(2);
 
     Livewire::test(VehicleDispatchBoard::class)
@@ -696,10 +696,10 @@ test('trip count only counts trips from start to end and excludes pending trips'
     expect($trips)->toHaveCount(3)
         ->and($trips->pluck('trip_code')->all())->toContain('TRIP-COMPLETED-01', 'TRIP-DELIVERING-02', 'TRIP-PENDING-03')
         ->and($trips->pluck('trip_code')->all())->not->toContain('TRIP-CANCELLED-04')
-        // Sắp xếp ưu tiên: Đang thực hiện -> Chờ chạy -> Hoàn thành
-        ->and($trips->first()->trip_code)->toBe('TRIP-DELIVERING-02')
-        ->and($trips->get(1)->trip_code)->toBe('TRIP-PENDING-03')
-        ->and($trips->last()->trip_code)->toBe('TRIP-COMPLETED-01');
+        // Sắp xếp tăng dần theo thời gian (hoàn thành sáng -> đang chạy -> chờ chạy cuối)
+        ->and($trips->first()->trip_code)->toBe('TRIP-COMPLETED-01')
+        ->and($trips->get(1)->trip_code)->toBe('TRIP-DELIVERING-02')
+        ->and($trips->last()->trip_code)->toBe('TRIP-PENDING-03');
 
     Carbon::setTestNow();
 });
@@ -938,10 +938,10 @@ test('vehicle trip modal displays pending trips and prioritizes in-progress over
 
     // Modal phải có đủ 3 chuyến
     expect($trips)->toHaveCount(3)
-        // Thứ tự ưu tiên: Đang thực hiện -> Chờ chạy -> Hoàn thành
-        ->and($trips->get(0)->trip_code)->toBe('TRIP-DELIVERING-NOW')
-        ->and($trips->get(1)->trip_code)->toBe('TRIP-PENDING-MIDDAY')
-        ->and($trips->get(2)->trip_code)->toBe('TRIP-COMPLETED-EARLY');
+        // Thứ tự tăng dần theo thời gian: Hoàn thành sớm -> Đang thực hiện -> Chờ chạy cuối
+        ->and($trips->get(0)->trip_code)->toBe('TRIP-COMPLETED-EARLY')
+        ->and($trips->get(1)->trip_code)->toBe('TRIP-DELIVERING-NOW')
+        ->and($trips->get(2)->trip_code)->toBe('TRIP-PENDING-MIDDAY');
 
     // Số chuyến đếm trên bảng (cột Chuyến) vẫn chỉ đếm các chuyến từ bắt đầu đến kết thúc (loại trừ pending)
     expect(VehicleDispatchBoard::getTodayTripsCount($vehicle))->toBe(2);
@@ -2217,16 +2217,16 @@ test('VehicleDispatchTable renderer configuration includes sorted shiftTrips pay
     expect($row)->not->toBeNull()
         ->and($config['shiftDate'])->not->toBeEmpty()
         ->and($row['shiftTrips'])->toHaveCount(3)
-        ->and($row['shiftTrips'][0]['tripCode'])->toBe('TRIP-TREE-RUN')
-        ->and($row['shiftTrips'][0]['isActive'])->toBeTrue()
-        ->and($row['shiftTrips'][0]['ordersCount'])->toBe(1)
-        ->and($row['shiftTrips'][0]['orders'][0]['orderCode'])->toBe('ORD-TREE-1')
-        ->and($row['shiftTrips'][0]['orders'][0]['customerCode'])->toBe('CUST-TREE')
+        ->and($row['shiftTrips'][0]['tripCode'])->toBe('TRIP-TREE-DONE')
+        ->and($row['shiftTrips'][0]['isCompleted'])->toBeTrue()
+        ->and($row['shiftTrips'][0]['totalKm'])->toBe('18.5 km')
         ->and($row['shiftTrips'][1]['tripCode'])->toBe('TRIP-TREE-DONE-LATEST')
         ->and($row['shiftTrips'][1]['isCompleted'])->toBeTrue()
-        ->and($row['shiftTrips'][2]['tripCode'])->toBe('TRIP-TREE-DONE')
-        ->and($row['shiftTrips'][2]['isCompleted'])->toBeTrue()
-        ->and($row['shiftTrips'][2]['totalKm'])->toBe('18.5 km');
+        ->and($row['shiftTrips'][2]['tripCode'])->toBe('TRIP-TREE-RUN')
+        ->and($row['shiftTrips'][2]['isActive'])->toBeTrue()
+        ->and($row['shiftTrips'][2]['ordersCount'])->toBe(1)
+        ->and($row['shiftTrips'][2]['orders'][0]['orderCode'])->toBe('ORD-TREE-1')
+        ->and($row['shiftTrips'][2]['orders'][0]['customerCode'])->toBe('CUST-TREE');
 });
 
 test('dispatch board shows a delivered trip awaiting end as a red ready vehicle grouped with ready vehicles', function () {
