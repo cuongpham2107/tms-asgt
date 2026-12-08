@@ -38,15 +38,17 @@ class VehicleDispatchTable extends Widget
     ];
 
     /**
-     * Cột hiển thị cho sheet Xe thuê ngoài: bỏ các cột GPS (Vị trí thực tế trên GPS, Tốc độ, Status),
-     * KM over, Trực, Ca; bổ sung Thời gian dự kiến đóng trước Xe chờ / Khách hàng (14 cột).
+     * Cột hiển thị cho sheet Xe thuê ngoài (mỗi chuyến 1 dòng): bỏ các cột GPS, KM over, Trực, Ca, Chuyến, Đơn chờ;
+     * thêm Thời gian dự kiến đóng và Ghi chú bàn giao (lưu vào ghi chú chuyến).
      *
      * @var array<int, string>
      */
     private const RENT_COLUMNS = [
         'Địa điểm', 'HT', 'BSX', 'Trạng thái', 'Điểm đi', 'Điểm đến',
-        'Thời gian dự kiến đóng', 'Xe chờ', 'Khách hàng', 'Phân loại', 'Loại đơn', 'Chuyến', 'Đơn chờ', 'Tên lái xe',
+        'Thời gian dự kiến đóng', 'Ghi chú', 'Xe chờ', 'Khách hàng', 'Phân loại', 'Loại đơn', 'Tên lái xe',
     ];
+
+    private const NOTE_MAX_LENGTH = 1000;
 
     protected ?string $heading = 'Bảng kiểm soát tình trạng xe';
 
@@ -123,7 +125,11 @@ class VehicleDispatchTable extends Widget
     {
         $activeTrip = $vehicle->active_trip;
         $orderType = VehicleDispatchBoard::getOrderType($vehicle);
-        $xeCho = VehicleDispatchBoard::getXeChoData($vehicle);
+        $isRentRow = $this->activeOwnerType === 'rent';
+        // Chuyến xe thuê đã hoàn thành thì không đếm giờ chờ nữa.
+        $xeCho = $isRentRow && $activeTrip?->status === TripStatus::Completed
+            ? ['text' => '—', 'tooltip' => 'Chuyến đã hoàn thành', 'minutes' => 0, 'isAlert' => false, 'isWarning' => false]
+            : VehicleDispatchBoard::getXeChoData($vehicle);
         $kmOver = VehicleDispatchBoard::getKmOverData($vehicle);
         $station = VehicleDispatchBoard::getDriverStation($vehicle);
 
@@ -141,6 +147,8 @@ class VehicleDispatchTable extends Widget
 
         return [
             'id' => $vehicle->id,
+            'rowKey' => $isRentRow ? 'trip-'.$activeTrip?->id : 'vehicle-'.$vehicle->id,
+            'note' => $isRentRow ? (string) $activeTrip?->note : null,
             'bsx' => VehicleDispatchBoard::renderBsx($vehicle),
             'plateNumber' => (string) $vehicle->plate_number,
             'loadCapacity' => $vehicle->load_capacity ? round((float) $vehicle->load_capacity, 1).'T' : null,
@@ -191,6 +199,20 @@ class VehicleDispatchTable extends Widget
             'shift' => VehicleDispatchBoard::getShiftLabel($vehicle),
             'shiftTrips' => $this->shiftTripsPayload($vehicle),
         ];
+    }
+
+    /**
+     * Lưu ghi chú bàn giao nhập ở cột "Ghi chú" của sheet Xe thuê vào ghi chú chuyến.
+     */
+    public function saveTripNote(int $tripId, ?string $note): void
+    {
+        abort_unless(auth()->user()?->can('Update:Trip') ?? false, 403);
+
+        $note = trim((string) $note);
+
+        Trip::query()->findOrFail($tripId)->update([
+            'note' => $note === '' ? null : mb_substr($note, 0, self::NOTE_MAX_LENGTH),
+        ]);
     }
 
     /**

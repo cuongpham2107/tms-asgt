@@ -73,7 +73,12 @@ interface ShiftTrip {
 }
 
 interface Row {
+    /** Id xe (dùng cho các action theo xe). */
     id: number;
+    /** Khoá duy nhất của dòng: sheet Xe thuê mỗi chuyến 1 dòng nên nhiều dòng trùng id xe. */
+    rowKey: string;
+    /** Ghi chú bàn giao (chỉ sheet Xe thuê). */
+    note: string | null;
     bsx: string;
     plateNumber: string;
     loadCapacity?: string | null;
@@ -156,6 +161,7 @@ interface PageApi {
 interface WidgetMethods {
     readonly $parent: PageApi;
     $refresh(): Promise<unknown>;
+    saveTripNote(tripId: number, note: string): Promise<unknown>;
 }
 
 type Wire = JsWidgetUtilities<WidgetMethods>["$wire"];
@@ -444,11 +450,65 @@ interface DispatchRowProps {
     isActionLoading: boolean;
     loadingTripAction: { tripId: number; type: "edit" | "timeline" } | null;
     onToggleGroup: (code: string) => void;
-    onToggleExpand: (vehicleId: number) => void;
+    onToggleExpand: (rowKey: string) => void;
     onOpenTimeline: (tripId: number) => void;
     onEditTrip: (tripId: number) => void;
     onOpenGps: (vehicleId: number) => void;
     onCallStatusAction: (row: Snapshot<Row>) => void;
+    onSaveNote: (tripId: number, note: string) => Promise<void>;
+}
+
+/** Ô ghi chú bàn giao: sửa tại chỗ, lưu khi rời ô hoặc bấm Enter. */
+function NoteCell({
+    tripId,
+    note,
+    onSave,
+}: {
+    tripId: number | null;
+    note: string | null;
+    onSave: (tripId: number, note: string) => Promise<void>;
+}) {
+    const [value, setValue] = useState(note ?? "");
+    const [saving, setSaving] = useState(false);
+
+    useEffect(() => setValue(note ?? ""), [note]);
+
+    if (tripId === null) {
+        return <span className="text-gray-400">—</span>;
+    }
+
+    const save = async () => {
+        if (value.trim() === (note ?? "").trim()) {
+            return;
+        }
+
+        setSaving(true);
+        try {
+            await onSave(tripId, value);
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    return (
+        <textarea
+            rows={1}
+            maxLength={1000}
+            value={value}
+            disabled={saving}
+            placeholder="Ghi chú bàn giao…"
+            title={value || "Nhập ghi chú bàn giao, rời ô hoặc Enter để lưu"}
+            onChange={(event) => setValue(event.target.value)}
+            onBlur={() => void save()}
+            onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey) {
+                    event.preventDefault();
+                    event.currentTarget.blur();
+                }
+            }}
+            className={`block w-full min-w-[160px] resize-y rounded border border-transparent bg-transparent px-1.5 py-0.5 text-[11px] text-gray-800 placeholder:text-gray-300 hover:border-gray-300 focus:border-primary-500 focus:bg-white focus:outline-none dark:text-gray-200 dark:hover:border-white/20 dark:focus:bg-gray-900 ${saving ? "opacity-60" : ""}`}
+        />
+    );
 }
 
 function SpinnerIcon({ className = "h-3.5 w-3.5" }: { className?: string }) {
@@ -498,6 +558,7 @@ const DispatchRow = memo(function DispatchRow({
     onEditTrip,
     onOpenGps,
     onCallStatusAction,
+    onSaveNote,
 }: DispatchRowProps) {
     const shiftTrips = row.shiftTrips ?? [];
     const showGroupEndOnParent = isLastInGroup && !isExpanded;
@@ -526,7 +587,7 @@ const DispatchRow = memo(function DispatchRow({
                         <span className="text-xs">{groupTitle}</span>
                         {isCollapsed && (
                             <span className="text-[10px] font-semibold text-primary-600 dark:text-primary-400">
-                                ({groupCount} xe)
+                                ({groupCount} {isRent ? "chuyến" : "xe"})
                             </span>
                         )}
                     </button>
@@ -588,7 +649,7 @@ const DispatchRow = memo(function DispatchRow({
                             ? "Thu gọn danh sách chuyến trong ca"
                             : "Mở rộng xem danh sách chuyến trong ca"
                     }
-                    onClick={() => onToggleExpand(row.id)}
+                    onClick={() => onToggleExpand(row.rowKey)}
                 >
                     <span dangerouslySetInnerHTML={{ __html: row.bsx }} />
                 </button>
@@ -662,6 +723,16 @@ const DispatchRow = memo(function DispatchRow({
                 </td>
             )}
 
+            {isRent && (
+                <td className={`${cellClass} px-1`}>
+                    <NoteCell
+                        tripId={row.tripId}
+                        note={row.note}
+                        onSave={onSaveNote}
+                    />
+                </td>
+            )}
+
             <td
                 className={`${cellClass} px-1.5 text-center font-medium`}
                 title={row.xeChoTooltip}
@@ -728,13 +799,15 @@ const DispatchRow = memo(function DispatchRow({
                 </>
             )}
 
+            {!isRent && (
+                <>
             <td
                 className={`${cellClass} px-1 text-center font-bold text-gray-800 dark:text-gray-200`}
             >
                 <span
                     className="cursor-pointer font-bold text-primary-600 hover:text-primary-500 hover:underline dark:text-primary-400"
                     title="Bấm để mở rộng danh sách chuyến trong ca"
-                    onClick={() => onToggleExpand(row.id)}
+                    onClick={() => onToggleExpand(row.rowKey)}
                 >
                     {row.tripCount}
                 </span>
@@ -744,11 +817,13 @@ const DispatchRow = memo(function DispatchRow({
                 <span
                     title="Bấm để mở rộng danh sách chuyến và đơn chờ"
                     className={`cursor-pointer hover:underline ${row.waitingOrders > 0 ? "text-primary-600 dark:text-primary-400" : "text-gray-400"}`}
-                    onClick={() => onToggleExpand(row.id)}
+                    onClick={() => onToggleExpand(row.rowKey)}
                 >
                     {row.waitingOrders}
                 </span>
             </td>
+                </>
+            )}
 
             {!isRent && (
                 <td
@@ -841,7 +916,7 @@ const DispatchRow = memo(function DispatchRow({
 
                     return (
                         <tr
-                            key={`${groupCode}-${row.id}-trip-${trip.id}`}
+                            key={`${groupCode}-${row.rowKey}-trip-${trip.id}`}
                             className={`dispatch-row dispatch-child-row ${isTripBusy ? "cursor-wait opacity-75" : "cursor-pointer"} bg-sky-100/60 text-[11px] dark:bg-sky-950/40 ${isLastChild ? "dispatch-group-end" : ""}`}
                             title={
                                 isEditingTrip
@@ -1091,10 +1166,10 @@ function DispatchTable({
 }) {
     const page = wire.$parent;
     const [search, setSearch] = useState(configuration.filters.search);
-    const [loadingActionRowId, setLoadingActionRowId] = useState<number | null>(
+    const [loadingActionRowId, setLoadingActionRowId] = useState<string | null>(
         null,
     );
-    const loadingActionRowIdRef = useRef<number | null>(null);
+    const loadingActionRowIdRef = useRef<string | null>(null);
     const [loadingTripAction, setLoadingTripAction] = useState<{
         tripId: number;
         type: "edit" | "timeline";
@@ -1105,7 +1180,7 @@ function DispatchTable({
     } | null>(null);
     const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
     const [expandedVehicles, setExpandedVehicles] = useState<
-        Record<number, boolean>
+        Record<string, boolean>
     >({});
     const [clientSort, setClientSort] = useState<ClientSort | null>(null);
     const [filterGroup, setFilterGroup] = useState<string>("");
@@ -1137,12 +1212,26 @@ function DispatchTable({
     );
 
     const toggleVehicleExpand = useCallback(
-        (vehicleId: number) =>
+        (rowKey: string) =>
             setExpandedVehicles((current) => ({
                 ...current,
-                [vehicleId]: !current[vehicleId],
+                [rowKey]: !current[rowKey],
             })),
         [],
+    );
+
+    const saveTripNote = useCallback(
+        async (tripId: number, note: string) => {
+            try {
+                await wire.saveTripNote(tripId, note);
+            } catch (error: any) {
+                console.error("[VehicleDispatchTable] saveTripNote failed:", error);
+                if (error?.status === 419) {
+                    window.location.reload();
+                }
+            }
+        },
+        [wire],
     );
 
     const openTimelineModal = useCallback(
@@ -1212,10 +1301,18 @@ function DispatchTable({
                 return;
             }
 
-            loadingActionRowIdRef.current = row.id;
-            setLoadingActionRowId(row.id);
+            loadingActionRowIdRef.current = row.rowKey;
+            setLoadingActionRowId(row.rowKey);
             try {
-                if (row.statusAction.name === "reassign_driver") {
+                if (
+                    // Sheet Xe thuê mỗi dòng là 1 chuyến: sửa đúng chuyến của dòng, không phải chuyến đang chạy của xe.
+                    configuration.ownerType === "rent" &&
+                    row.statusAction.name === "edit_trip" &&
+                    row.tripId !== null &&
+                    typeof page.openEditTripModal === "function"
+                ) {
+                    await page.openEditTripModal(row.tripId);
+                } else if (row.statusAction.name === "reassign_driver") {
                     if (typeof page.openDriverSwapModal === "function") {
                         await page.openDriverSwapModal(row.id);
                     } else if (typeof page.openStatusAction === "function") {
@@ -1245,7 +1342,7 @@ function DispatchTable({
                 setLoadingActionRowId(null);
             }
         },
-        [page],
+        [page, configuration.ownerType],
     );
 
     const isRent = configuration.ownerType === "rent";
@@ -1686,7 +1783,7 @@ function DispatchTable({
 
                                 return (
                                     <DispatchRow
-                                        key={`${group.code}-${row.id}`}
+                                        key={`${group.code}-${row.rowKey}`}
                                         row={row}
                                         isFirstInGroup={index === 0}
                                         isLastInGroup={
@@ -1695,7 +1792,7 @@ function DispatchTable({
                                         isEvenRow={index % 2 === 0}
                                         isCollapsed={isCollapsed}
                                         isExpanded={
-                                            expandedVehicles[row.id] === true &&
+                                            expandedVehicles[row.rowKey] === true &&
                                             !isCollapsed
                                         }
                                         colCount={colCount}
@@ -1705,7 +1802,7 @@ function DispatchTable({
                                         groupCount={group.count}
                                         isRent={isRent}
                                         isActionLoading={
-                                            loadingActionRowId === row.id
+                                            loadingActionRowId === row.rowKey
                                         }
                                         loadingTripAction={
                                             loadingTripAction &&
@@ -1725,6 +1822,7 @@ function DispatchTable({
                                         onEditTrip={openEditTripModal}
                                         onOpenGps={openGpsModal}
                                         onCallStatusAction={callStatusAction}
+                                        onSaveNote={saveTripNote}
                                     />
                                 );
                             });

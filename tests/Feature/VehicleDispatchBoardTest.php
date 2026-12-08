@@ -15,6 +15,7 @@ use App\Enums\VehicleStatus;
 use App\Filament\Pages\DriverDutyReport;
 use App\Filament\Pages\VehicleDispatchBoard;
 use App\Filament\Widgets\VehicleDispatchTable;
+use App\Filament\Widgets\VehicleStatusChartWidget;
 use App\Models\Area;
 use App\Models\Customer;
 use App\Models\DriverShift;
@@ -1953,9 +1954,12 @@ test('rented vehicles dispatch sheet shows only rented vehicles with active or p
     $config = dispatchWidgetConfiguration(['activeOwnerType' => 'rent']);
 
     expect($config['ownerType'])->toBe('rent')
-        ->and($config['columns'])->toHaveCount(14)
+        ->and($config['columns'])->toHaveCount(13)
         ->and(array_search('Thời gian dự kiến đóng', $config['columns'], true))->toBe(array_search('Điểm đến', $config['columns'], true) + 1)
-        ->and(array_search('Xe chờ', $config['columns'], true))->toBe(array_search('Thời gian dự kiến đóng', $config['columns'], true) + 1)
+        ->and(array_search('Ghi chú', $config['columns'], true))->toBe(array_search('Thời gian dự kiến đóng', $config['columns'], true) + 1)
+        ->and(array_search('Xe chờ', $config['columns'], true))->toBe(array_search('Ghi chú', $config['columns'], true) + 1)
+        ->and($config['columns'])->not->toContain('Chuyến')
+        ->and($config['columns'])->not->toContain('Đơn chờ')
         ->and(array_search('Khách hàng', $config['columns'], true))->toBe(array_search('Xe chờ', $config['columns'], true) + 1)
         ->and($config['columns'])->not->toContain('Vị trí thực tế trên GPS')
         ->and($config['columns'])->not->toContain('Tốc độ')
@@ -2115,7 +2119,7 @@ test('getDriverName and getDriverStation fall back to open shift vehicle when ve
         ->and(VehicleDispatchBoard::getTripStatusLabel($vehicle))->toBe('Sẵn sàng')
         ->and(VehicleDispatchBoard::getStatusBadgeColor($vehicle))->toBe('success')
         ->and(VehicleDispatchBoard::getTripStatusBadgeClass($vehicle))->toContain('text-emerald-600', 'font-bold')
-        ->and(\App\Filament\Widgets\VehicleStatusChartWidget::statusKey($vehicle))->toBe('ready');
+        ->and(VehicleStatusChartWidget::statusKey($vehicle))->toBe('ready');
 });
 
 test('vehicle freezeActiveTrip resets when trips relation is reloaded', function () {
@@ -2293,4 +2297,38 @@ test('dispatch board counts a pending trip wait from the latest of previous drop
         ->and($row['xeChoMinutes'])->toBe(0);
 
     Carbon::setTestNow();
+});
+
+test('rented sheet lists every trip as its own row and hides completed trips at 9am', function () {
+    Carbon::setTestNow('2026-12-09 08:30:00');
+    $vehicle = Vehicle::factory()->create(['plate_number' => '29H-RENT-MULTI', 'type' => VehicleOwnerType::Rent, 'status' => VehicleStatus::Running, 'is_active' => true]);
+    $trip = fn (string $code, TripStatus $status, ?string $completedAt = null): Trip => Trip::factory()->create([
+        'trip_code' => $code, 'vehicle_id' => $vehicle->id, 'status' => $status, 'completed_at' => $completedAt,
+    ]);
+    $trip('T-PENDING-1', TripStatus::Pending);
+    $trip('T-PENDING-2', TripStatus::Pending);
+    $trip('T-DONE-AFTER-9H', TripStatus::Completed, '2026-12-08 15:00:00');
+    $trip('T-DONE-BEFORE-9H', TripStatus::Completed, '2026-12-08 08:00:00');
+    $trip('T-CANCELLED', TripStatus::Cancelled);
+
+    $tripCodes = fn (): array => collect(dispatchWidgetConfiguration(['activeOwnerType' => 'rent'])['groups'])
+        ->flatMap(fn (array $group): array => $group['rows'])
+        ->map(fn (array $row): string => Trip::find($row['tripId'])->trip_code)
+        ->sort()->values()->all();
+
+    expect($tripCodes())->toBe(['T-DONE-AFTER-9H', 'T-PENDING-1', 'T-PENDING-2']);
+
+    Carbon::setTestNow('2026-12-09 09:01:00');
+    expect($tripCodes())->toBe(['T-PENDING-1', 'T-PENDING-2']);
+});
+
+test('handover note typed on the rented sheet is saved to the trip', function () {
+    $vehicle = Vehicle::factory()->create(['plate_number' => '29H-RENT-NOTE', 'type' => VehicleOwnerType::Rent, 'is_active' => true]);
+    $trip = Trip::factory()->create(['vehicle_id' => $vehicle->id, 'status' => TripStatus::Pending]);
+
+    Livewire::test(VehicleDispatchTable::class, ['isReady' => true, 'activeOwnerType' => 'rent'])
+        ->call('saveTripNote', $trip->id, '  Bàn giao cho ca chiều  ');
+
+    expect($trip->fresh()->note)->toBe('Bàn giao cho ca chiều')
+        ->and(dispatchWidgetRowFor('29H-RENT-NOTE', ['activeOwnerType' => 'rent'])['note'])->toBe('Bàn giao cho ca chiều');
 });

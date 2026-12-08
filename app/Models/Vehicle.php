@@ -377,6 +377,19 @@ class Vehicle extends Model
         $this->hasFrozenActiveTrip = true;
     }
 
+    /**
+     * Bản sao của xe chỉ mang đúng 1 chuyến: bảng Xe thuê hiện mỗi chuyến 1 dòng mà vẫn dùng lại các helper theo xe.
+     */
+    public function forTripRow(Trip $trip): static
+    {
+        $row = clone $this;
+        $row->setRelation('trips', new Collection([$trip]));
+        $row->frozenActiveTrip = $trip;
+        $row->hasFrozenActiveTrip = true;
+
+        return $row;
+    }
+
     public function setRelation($relation, $value): static
     {
         if ($relation === 'trips') {

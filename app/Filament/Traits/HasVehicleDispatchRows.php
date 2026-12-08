@@ -5,7 +5,9 @@ namespace App\Filament\Traits;
 use App\Enums\TripStatus;
 use App\Enums\VehicleOwnerType;
 use App\Filament\Pages\VehicleDispatchBoard;
+use App\Models\Trip;
 use App\Models\Vehicle;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -43,7 +45,12 @@ trait HasVehicleDispatchRows
                     $q->where(function ($bdscQ) {
                         $bdscQ->where('is_bdsc', false)
                             ->orWhereNotNull('driver_id');
-                    })->where(function ($sub) use ($shiftStart, $shiftEnd, $runningValues, $isRent) {
+                    })->when($isRent, fn ($rentQ) => $rentQ
+                        // Xe thuê: mọi chuyến chưa xong; chuyến hoàn thành giữ đến mốc 9h sáng kế tiếp.
+                        ->where('status', '!=', TripStatus::Cancelled->value)
+                        ->where(fn ($doneQ) => $doneQ->where('status', '!=', TripStatus::Completed->value)
+                            ->orWhere('completed_at', '>=', self::rentCompletedCutoff()))
+                    )->when(! $isRent, fn ($companyQ) => $companyQ->where(function ($sub) use ($shiftStart, $shiftEnd, $runningValues, $isRent) {
                         $sub->whereBetween('started_at', [$shiftStart, $shiftEnd])
                             ->orWhereBetween('completed_at', [$shiftStart, $shiftEnd])
                             ->orWhere(function ($pendingQ) use ($shiftStart, $shiftEnd, $isRent) {
@@ -58,7 +65,7 @@ trait HasVehicleDispatchRows
                             ->orWhereIn('status', $runningValues)
                             ->orWhere('is_paused', true)
                             ->orWhereHas('kmReports', fn ($kr) => $kr->where('status', 'pending'));
-                    })->with([
+                    }))->with([
                         'checkpoints',
                         'driver.driverShifts' => fn ($dq) => $dq->whereNull('end_time'),
                         'startLocation',
@@ -88,9 +95,11 @@ trait HasVehicleDispatchRows
             $vehicle->freezeActiveTrip();
         }
 
-        // Đối với sheet Xe thuê: chỉ lấy các xe thuê đang có chuyến chờ chạy hoặc đang chạy (active_trip !== null)
+        // Sheet Xe thuê: mỗi chuyến 1 dòng (không gộp theo biển số).
         if ($isRent) {
-            $vehicles = $vehicles->filter(fn (Vehicle $vehicle): bool => $vehicle->active_trip !== null)->values();
+            $vehicles = $vehicles
+                ->flatMap(fn (Vehicle $vehicle) => $vehicle->trips->map(fn (Trip $trip): Vehicle => $vehicle->forTripRow($trip)))
+                ->values();
         }
 
         if (filled($this->searchQuery)) {
@@ -140,7 +149,7 @@ trait HasVehicleDispatchRows
             // Tính trước khoá sắp xếp O(N) thay vì gọi helper lặp lại O(N log N) trong hàm so sánh.
             $sortMeta = [];
             foreach ($group['vehicles'] as $v) {
-                $sortMeta[$v->id] = [
+                $sortMeta[spl_object_id($v)] = [
                     'order' => $needOrderPriority ? VehicleDispatchBoard::getOrderTypeSortPriority($v) : 0,
                     'status' => $this->sortBy !== 'plate_number' ? VehicleDispatchBoard::getTripStatusSortPriority($v) : 0,
                 ];
@@ -155,8 +164,8 @@ trait HasVehicleDispatchRows
                     }
 
                     if ($this->sortBy === 'order_type') {
-                        $orderPrioA = $sortMeta[$a->id]['order'];
-                        $orderPrioB = $sortMeta[$b->id]['order'];
+                        $orderPrioA = $sortMeta[spl_object_id($a)]['order'];
+                        $orderPrioB = $sortMeta[spl_object_id($b)]['order'];
 
                         if ($orderPrioA !== $orderPrioB) {
                             return $this->sortDirection === 'desc'
@@ -165,8 +174,8 @@ trait HasVehicleDispatchRows
                         }
                     } elseif ($isRent) {
                         // Mặc định trên sheet Xe thuê: ưu tiên sắp xếp theo Loại đơn từ HHHK đến Hàng ngoài
-                        $orderPrioA = $sortMeta[$a->id]['order'];
-                        $orderPrioB = $sortMeta[$b->id]['order'];
+                        $orderPrioA = $sortMeta[spl_object_id($a)]['order'];
+                        $orderPrioB = $sortMeta[spl_object_id($b)]['order'];
 
                         if ($orderPrioA !== $orderPrioB) {
                             return $orderPrioA <=> $orderPrioB;
@@ -174,8 +183,8 @@ trait HasVehicleDispatchRows
                     }
 
                     // Tiếp theo: gom theo nhóm trạng thái, cùng trạng thái thì theo BSX
-                    $prioA = $sortMeta[$a->id]['status'];
-                    $prioB = $sortMeta[$b->id]['status'];
+                    $prioA = $sortMeta[spl_object_id($a)]['status'];
+                    $prioB = $sortMeta[spl_object_id($b)]['status'];
 
                     if ($prioA !== $prioB) {
                         return $this->sortDirection === 'desc'
@@ -183,11 +192,22 @@ trait HasVehicleDispatchRows
                             : ($prioA <=> $prioB);
                     }
 
-                    return strnatcasecmp($a->plate_number, $b->plate_number);
+                    return strnatcasecmp($a->plate_number, $b->plate_number)
+                        ?: ($a->active_trip?->id <=> $b->active_trip?->id);
                 })
                 ->values();
         }
 
         return array_filter($grouped, fn ($g) => $g['vehicles']->isNotEmpty());
+    }
+
+    /**
+     * Mốc ẩn chuyến hoàn thành trên sheet Xe thuê: 9h sáng gần nhất đã qua.
+     */
+    public static function rentCompletedCutoff(): Carbon
+    {
+        $cutoff = now()->setTime(9, 0);
+
+        return now()->lt($cutoff) ? $cutoff->subDay() : $cutoff;
     }
 }
