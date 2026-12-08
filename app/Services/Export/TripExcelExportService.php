@@ -1602,10 +1602,12 @@ class TripExcelExportService
             'Thời gian yêu cầu',
             'Thời gian đóng hàng',
             'Thời gian xe chạy',
+            'Thời gian di chuyển trung bình',
             'Thời gian đến',
             'Thời gian hạ hàng',
             'Thời gian xe đóng hàng (phút)',
             'Thời gian xe di chuyển (phút)',
+            'Thời gian vào kho (phút)',
             'Thời gian xe hạ hàng (phút)',
             'Ghi chú',
             'Hình ảnh chứng từ',
@@ -1658,9 +1660,12 @@ class TripExcelExportService
         ]);
         $sheet->getRowDimension(2)->setRowHeight(30);
 
+        // Định mức tuyến đọc 1 lần cho cả sheet — công thức ở TravelTimeFormula
+        $routeTravelBenchmarks = RouteTravelTime::activeBenchmarkMap();
+
         $row = 3;
         foreach ($singlePointOrders as $order) {
-            $this->writeExternalOrderRow($sheet, $row, $order);
+            $this->writeExternalOrderRow($sheet, $row, $order, $routeTravelBenchmarks);
             $row = $this->writeChargeRows($sheet, $row, $row + 1, $order, $feeTypes);
         }
 
@@ -1709,7 +1714,7 @@ class TripExcelExportService
         $row = $headerRow2 + 1;
         foreach ($multiPointOrders as $order) {
             $firstRow = $row;
-            $row = $this->writeMultiPointOrderRows($sheet, $row, $order);
+            $row = $this->writeMultiPointOrderRows($sheet, $row, $order, $routeTravelBenchmarks);
             $row = $this->writeChargeRows($sheet, $firstRow, $row, $order, $feeTypes);
         }
 
@@ -1740,8 +1745,8 @@ class TripExcelExportService
             lastColIndex: count($headers),
             headerRows: [2, $headerRow2],
             dataRowRanges: $sheet2DataRanges,
-            minWidths: [3 => 12.0, 10 => 17.0, 11 => 17.0, 12 => 17.0, 13 => 17.0, 14 => 17.0],
-            maxWidths: [5 => 34.0, 6 => 34.0, 18 => 34.0],
+            minWidths: [3 => 12.0, 10 => 17.0, 11 => 17.0, 12 => 17.0, 13 => 17.0, 14 => 17.0, 15 => 17.0],
+            maxWidths: [5 => 34.0, 6 => 34.0, 20 => 34.0],
         );
     }
 
@@ -1930,7 +1935,7 @@ class TripExcelExportService
             $this->writeChargeColumns($sheet, $firstRow, $order, $feeTypes, $firstNote, withMoney: true);
         }
 
-        $orderColumns = $sheet->rangeToArray("A{$firstRow}:T{$firstRow}", null, false, false);
+        $orderColumns = $sheet->rangeToArray("A{$firstRow}:V{$firstRow}", null, false, false);
         foreach (array_slice($notes, 1) as $note) {
             $sheet->fromArray($orderColumns, null, "A{$nextRow}", true);
 
@@ -2045,10 +2050,13 @@ class TripExcelExportService
             $weight($note['chargeable_weight'] ?? null),
         ];
 
-        $sheet->fromArray([$values], null, "U{$row}", true);
+        $sheet->fromArray([$values], null, "W{$row}", true);
     }
 
-    protected function writeExternalOrderRow(Worksheet $sheet, int $row, Order $order): void
+    /**
+     * @param  array<string, int>  $routeTravelBenchmarks
+     */
+    protected function writeExternalOrderRow(Worksheet $sheet, int $row, Order $order, array $routeTravelBenchmarks = []): void
     {
         $trip = $order->trip;
         $vehicle = $trip?->vehicle;
@@ -2067,8 +2075,14 @@ class TripExcelExportService
         $tD = $cpD?->effectiveOccurredAt() ?? $deliveryPoint?->delivered_at ?? $trip?->completed_at;
 
         $durLoading = ($tA && $tB) ? (int) abs($tB->diffInMinutes($tA)) : null;
-        $durTravel = ($tB && $tC) ? (int) abs($tC->diffInMinutes($tB)) : null;
         $durUnloading = ($tC && $tD) ? (int) abs($tD->diffInMinutes($tC)) : null;
+        // TG di chuyển theo định mức, TG vào kho, mốc đến TB — công thức ở TravelTimeFormula::deliveryLegs()
+        $leg = TravelTimeFormula::deliveryLegs(
+            $order->pickup_location_id,
+            $tB,
+            [['location_id' => $deliveryPoint?->location_id, 'arrived_at' => $tC, 'delivered_at' => $tD]],
+            $routeTravelBenchmarks,
+        )[0];
 
         $pickupText = $order->pickupLocation?->name ?: ($order->pickup_address ?: ($order->pickupLocation?->code ?? ''));
         $deliveryText = $deliveryPoint?->location?->name ?: ($deliveryPoint?->address ?: ($deliveryPoint?->location?->code ?? ''));
@@ -2086,21 +2100,26 @@ class TripExcelExportService
         $sheet->setCellValue("J{$row}", $tReq ? $tReq->format('d/m/Y H:i') : '');
         $sheet->setCellValue("K{$row}", $tA ? $tA->format('d/m/Y H:i') : '');
         $sheet->setCellValue("L{$row}", $tB ? $tB->format('d/m/Y H:i') : '');
-        $sheet->setCellValue("M{$row}", $tC ? $tC->format('d/m/Y H:i') : '');
-        $sheet->setCellValue("N{$row}", $tD ? $tD->format('d/m/Y H:i') : '');
-        $sheet->setCellValue("O{$row}", $this->formatDurationCell($durLoading));
-        $sheet->setCellValue("P{$row}", $this->formatDurationCell($durTravel));
-        $sheet->setCellValue("Q{$row}", $this->formatDurationCell($durUnloading));
-        $sheet->setCellValue("R{$row}", $order->notes ?? '');
-        $sheet->setCellValue("S{$row}", '');
-        $sheet->setCellValue("T{$row}", $order->is_return_trip ? 'Hàng quay đầu' : '');
+        $sheet->setCellValue("M{$row}", $leg['standard_arrived_at']?->format('d/m/Y H:i') ?? '');
+        $sheet->setCellValue("N{$row}", $tC ? $tC->format('d/m/Y H:i') : '');
+        $sheet->setCellValue("O{$row}", $tD ? $tD->format('d/m/Y H:i') : '');
+        $sheet->setCellValue("P{$row}", $this->formatDurationCell($durLoading));
+        $sheet->setCellValue("Q{$row}", $this->formatDurationCell($leg['moving']));
+        $sheet->setCellValue("R{$row}", $this->formatDurationCell($leg['moving'] === null ? null : $leg['warehouse_entry']));
+        $sheet->setCellValue("S{$row}", $this->formatDurationCell($durUnloading));
+        $sheet->setCellValue("T{$row}", $order->notes ?? '');
+        $sheet->setCellValue("U{$row}", '');
+        $sheet->setCellValue("V{$row}", $order->is_return_trip ? 'Hàng quay đầu' : '');
 
         $sheet->getStyle("B{$row}:D{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
-        $sheet->getStyle("J{$row}:Q{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+        $sheet->getStyle("J{$row}:S{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
         $sheet->getStyle("I{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
     }
 
-    protected function writeMultiPointOrderRows(Worksheet $sheet, int $startRow, Order $order): int
+    /**
+     * @param  array<string, int>  $routeTravelBenchmarks
+     */
+    protected function writeMultiPointOrderRows(Worksheet $sheet, int $startRow, Order $order, array $routeTravelBenchmarks = []): int
     {
         $trip = $order->trip;
         $vehicle = $trip?->vehicle;
@@ -2109,8 +2128,22 @@ class TripExcelExportService
         $timelines = $this->extractChronologicalDeliveryPointTimelines($order, $checkpoints);
         $pickupText = $order->pickupLocation?->name ?: ($order->pickup_address ?: ($order->pickupLocation?->code ?? ''));
 
+        // Từng chặng theo định mức (mốc đến TB, TG di chuyển, TG vào kho) — công thức ở TravelTimeFormula::deliveryLegs()
+        $cpLeft = $checkpoints->firstWhere('checkpoint_type', CheckpointType::LeftPickup);
+        $cpArrivedPickup = $checkpoints->firstWhere('checkpoint_type', CheckpointType::ArrivedPickup);
+        $departedAt = $cpLeft?->effectiveOccurredAt() ?? $trip?->started_at ?? $cpArrivedPickup?->effectiveOccurredAt() ?? $order->planned_loading_at;
+        $legs = TravelTimeFormula::deliveryLegs(
+            $order->pickup_location_id,
+            $departedAt,
+            array_map(fn (array $entry): array => [
+                'location_id' => $entry['dp']->location_id,
+                'arrived_at' => $entry['arrived'],
+                'delivered_at' => $entry['delivered'],
+            ], $timelines),
+            $routeTravelBenchmarks,
+        );
+
         $currentRow = $startRow;
-        $cursor = null;
         $totalPoints = count($timelines);
         foreach ($timelines as $idx => $entry) {
             $dp = $entry['dp'];
@@ -2127,27 +2160,14 @@ class TripExcelExportService
                 ? ($cpB?->effectiveOccurredAt() ?? $trip?->started_at ?? $tA)
                 : null;
 
-            if ($isFirst) {
-                $cursor = $tB;
-            }
-
             $tC = $entry['arrived'];
             $tD = $entry['delivered'];
+            $leg = $legs[$idx];
 
             $durLoading = ($tA && $tB) ? (int) abs($tB->diffInMinutes($tA)) : null;
-            $durTravel = ($cursor && $tC)
-                ? ($tC->gt($cursor) ? (int) $cursor->diffInMinutes($tC) : 0)
-                : null;
             $durUnloading = ($tC && $tD)
                 ? ($tD->gt($tC) ? (int) $tC->diffInMinutes($tD) : 0)
                 : null;
-
-            if ($tC && ($cursor === null || $tC->gt($cursor))) {
-                $cursor = $tC;
-            }
-            if ($tD && ($cursor === null || $tD->gt($cursor))) {
-                $cursor = $tD;
-            }
 
             $deliveryText = $dp->location?->name ?: ($dp->address ?: ($dp->location?->code ?? ''));
 
@@ -2165,17 +2185,19 @@ class TripExcelExportService
             $sheet->setCellValue("J{$currentRow}", $tReq ? $tReq->format('d/m/Y H:i') : '');
             $sheet->setCellValue("K{$currentRow}", $tA ? $tA->format('d/m/Y H:i') : '');
             $sheet->setCellValue("L{$currentRow}", $tB ? $tB->format('d/m/Y H:i') : '');
-            $sheet->setCellValue("M{$currentRow}", $tC ? $tC->format('d/m/Y H:i') : '');
-            $sheet->setCellValue("N{$currentRow}", $tD ? $tD->format('d/m/Y H:i') : '');
-            $sheet->setCellValue("O{$currentRow}", $this->formatDurationCell($durLoading));
-            $sheet->setCellValue("P{$currentRow}", $this->formatDurationCell($durTravel));
-            $sheet->setCellValue("Q{$currentRow}", $this->formatDurationCell($durUnloading));
-            $sheet->setCellValue("R{$currentRow}", $isFirst ? ($order->notes ?? '') : '');
-            $sheet->setCellValue("S{$currentRow}", '');
-            $sheet->setCellValue("T{$currentRow}", ($isLast && $order->is_return_trip) ? 'Hàng quay đầu' : '');
+            $sheet->setCellValue("M{$currentRow}", $leg['standard_arrived_at']?->format('d/m/Y H:i') ?? '');
+            $sheet->setCellValue("N{$currentRow}", $tC ? $tC->format('d/m/Y H:i') : '');
+            $sheet->setCellValue("O{$currentRow}", $tD ? $tD->format('d/m/Y H:i') : '');
+            $sheet->setCellValue("P{$currentRow}", $this->formatDurationCell($durLoading));
+            $sheet->setCellValue("Q{$currentRow}", $this->formatDurationCell($leg['moving']));
+            $sheet->setCellValue("R{$currentRow}", $this->formatDurationCell($leg['moving'] === null ? null : $leg['warehouse_entry']));
+            $sheet->setCellValue("S{$currentRow}", $this->formatDurationCell($durUnloading));
+            $sheet->setCellValue("T{$currentRow}", $isFirst ? ($order->notes ?? '') : '');
+            $sheet->setCellValue("U{$currentRow}", '');
+            $sheet->setCellValue("V{$currentRow}", ($isLast && $order->is_return_trip) ? 'Hàng quay đầu' : '');
 
             $sheet->getStyle("B{$currentRow}:D{$currentRow}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
-            $sheet->getStyle("J{$currentRow}:Q{$currentRow}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+            $sheet->getStyle("J{$currentRow}:S{$currentRow}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
             $sheet->getStyle("I{$currentRow}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
 
             $currentRow++;

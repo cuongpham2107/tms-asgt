@@ -19,6 +19,7 @@ use App\Models\Location;
 use App\Models\Order;
 use App\Models\OrderCharge;
 use App\Models\OrderDeliveryPoint;
+use App\Models\RouteTravelTime;
 use App\Models\Trip;
 use App\Models\TripCheckpoint;
 use App\Models\User;
@@ -269,7 +270,7 @@ test('it exports external order with multiple points to sheet 2 section 2', func
     ]);
 
     // 2 delivery points
-    OrderDeliveryPoint::create([
+    $dp1 = OrderDeliveryPoint::create([
         'order_id' => $order->id,
         'location_id' => $this->deliveryLocation->id,
         'sequence' => 1,
@@ -277,13 +278,27 @@ test('it exports external order with multiple points to sheet 2 section 2', func
         'status' => OrderDeliveryPointStatus::Delivered,
     ]);
 
-    OrderDeliveryPoint::create([
+    $dp2 = OrderDeliveryPoint::create([
         'order_id' => $order->id,
         'location_id' => $this->deliveryLocation2->id,
         'sequence' => 2,
         'address' => 'KCN VSIP, Bắc Ninh',
         'status' => OrderDeliveryPointStatus::Delivered,
     ]);
+
+    // Định mức: lấy → điểm 1 là 30', điểm 1 → điểm 2 là 20'
+    RouteTravelTime::create(['from_location_id' => $this->pickupLocation->id, 'to_location_id' => $this->deliveryLocation->id, 'standard_minutes' => 30, 'is_active' => true]);
+    RouteTravelTime::create(['from_location_id' => $this->deliveryLocation->id, 'to_location_id' => $this->deliveryLocation2->id, 'standard_minutes' => 20, 'is_active' => true]);
+
+    foreach ([
+        [CheckpointType::LeftPickup, null, '2026-09-12 06:30'],
+        [CheckpointType::ArrivedDelivery, $dp1->id, '2026-09-12 07:30'],
+        [CheckpointType::Completed, $dp1->id, '2026-09-12 07:40'],
+        [CheckpointType::ArrivedDelivery, $dp2->id, '2026-09-12 08:00'],
+        [CheckpointType::Completed, $dp2->id, '2026-09-12 08:10'],
+    ] as [$type, $dpId, $at]) {
+        TripCheckpoint::create(['trip_id' => $trip->id, 'order_id' => $order->id, 'delivery_point_id' => $dpId, 'checkpoint_type' => $type, 'occurred_at' => Carbon::parse($at)]);
+    }
 
     $service = new TripExcelExportService;
     $spreadsheet = $service->buildSpreadsheet(Trip::where('id', $trip->id));
@@ -300,6 +315,20 @@ test('it exports external order with multiple points to sheet 2 section 2', func
             expect($sheet2->getCell("B{$dataRow1}")->getValue())->toBe('ORD-HN-MULTI');
             expect($sheet2->getCell("D{$dataRow1}")->getValue())->toBe('20C04357'); // Điểm 1 có BSX
             expect($sheet2->getCell("D{$dataRow2}")->getValue())->toBe(''); // Điểm 2 để trống BSX theo mẫu
+
+            // Cột M "TG di chuyển TB", Q "TG xe di chuyển", R "TG vào kho" tính theo định mức từng chặng
+            expect($sheet2->getCell('M'.($r + 1))->getValue())->toBe('Thời gian di chuyển trung bình')
+                ->and($sheet2->getCell('R'.($r + 1))->getValue())->toBe('Thời gian vào kho (phút)')
+                // Chặng 1: 06:30 → 07:30 thực tế 60', định mức 30' → di chuyển 30', vào kho 30', đến TB 07:00
+                ->and($sheet2->getCell("M{$dataRow1}")->getValue())->toBe('12/09/2026 07:00')
+                ->and($sheet2->getCell("N{$dataRow1}")->getValue())->toBe('12/09/2026 07:30')
+                ->and($sheet2->getCell("Q{$dataRow1}")->getValue())->toBe(30)
+                ->and($sheet2->getCell("R{$dataRow1}")->getValue())->toBe(30)
+                ->and($sheet2->getCell("S{$dataRow1}")->getValue())->toBe(10)
+                // Chặng 2: 07:40 → 08:00 thực tế 20', định mức 20' → di chuyển 20', vào kho 0'
+                ->and($sheet2->getCell("M{$dataRow2}")->getValue())->toBe('12/09/2026 08:00')
+                ->and($sheet2->getCell("Q{$dataRow2}")->getValue())->toBe(20)
+                ->and($sheet2->getCell("R{$dataRow2}")->getValue())->toBe(0);
             break;
         }
     }
@@ -513,14 +542,14 @@ test('it exports weight range order with multiple delivery notes as separate row
     expect($sheet2->getCell('A3')->getValue())->toBe('ASGS(VFC)');
     expect($sheet2->getCell('B3')->getValue())->toBe('ORD-VFC-SPLIT');
     expect((float) $sheet2->getCell('I3')->getValue())->toBe(7.0);
-    expect((float) $sheet2->getCell('Y3')->getValue())->toBe(2_682_969.0);
+    expect((float) $sheet2->getCell('AA3')->getValue())->toBe(2_682_969.0);
 
     // Row 4: Phiếu 2 (3T -> 2.062.898), thông tin cột A-T chép y hệt
     expect($sheet2->getCell('A4')->getValue())->toBe('ASGS(VFC)');
     expect($sheet2->getCell('B4')->getValue())->toBe('ORD-VFC-SPLIT');
     expect((float) $sheet2->getCell('I4')->getValue())->toBe(3.0);
-    expect((float) $sheet2->getCell('Y4')->getValue())->toBe(2_062_898.0);
+    expect((float) $sheet2->getCell('AA4')->getValue())->toBe(2_062_898.0);
 
     // Tổng tiền của 2 dòng = tổng đơn giá gốc
-    expect((float) $sheet2->getCell('Y3')->getValue() + (float) $sheet2->getCell('Y4')->getValue())->toBe(4_745_867.0);
+    expect((float) $sheet2->getCell('AA3')->getValue() + (float) $sheet2->getCell('AA4')->getValue())->toBe(4_745_867.0);
 });
