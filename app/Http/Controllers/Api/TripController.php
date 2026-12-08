@@ -240,6 +240,7 @@ class TripController extends Controller
      */
     #[BodyParameter('end_km', type: 'number', description: 'Số km đồng hồ lúc kết thúc chuyến.', required: true)]
     #[BodyParameter('completed_at', type: 'string', format: 'date-time', description: 'Thời điểm kết thúc chuyến.', example: '2026-07-09T17:30:00Z')]
+    #[BodyParameter('handover', type: 'boolean', description: 'Đặt true để bàn giao xe (đảo lái) cho chuyến BDSC nằm xưởng nhiều ngày.', example: false)]
     public function complete(Request $request, Trip $trip): JsonResponse
     {
         $user = $request->user();
@@ -290,9 +291,14 @@ class TripController extends Controller
             'gps_lat' => 'nullable|numeric',
             'gps_lng' => 'nullable|numeric',
             'gps_accuracy' => 'nullable|numeric|min:0',
+            'handover' => 'nullable|boolean',
         ]);
 
-        $geofenceResult = app(CheckpointGeofenceService::class)->checkOrFail($trip, CheckpointType::End, $validated);
+        $isBdscHandover = (bool) $trip->is_bdsc && (bool) ($validated['handover'] ?? false);
+
+        $geofenceResult = $isBdscHandover
+            ? null
+            : app(CheckpointGeofenceService::class)->checkOrFail($trip, CheckpointType::End, $validated);
 
         if ($trip->start_km !== null && (float) $validated['end_km'] < (float) $trip->start_km) {
             return response()->json(['message' => [
@@ -332,17 +338,17 @@ class TripController extends Controller
             ->where('status', '!=', OrderStatus::Completed)
             ->doesntExist();
 
-        if ($allOrdersDone) {
-            // Tất cả orders đã xong → complete bình thường
+        if (! $isBdscHandover && $allOrdersDone) {
+            // Tất cả orders đã xong (hoặc BDSC kết thúc bình thường) → complete bình thường
             $endCheckpointAttrs = [
                 'gps_lat' => $validated['gps_lat'] ?? null,
                 'gps_lng' => $validated['gps_lng'] ?? null,
                 'gps_accuracy' => isset($validated['gps_accuracy']) ? (int) round((float) $validated['gps_accuracy']) : null,
-                ...$geofenceResult->toCheckpointAttributes(),
+                ...($geofenceResult?->toCheckpointAttributes() ?? []),
             ];
             $trip->complete(endKm: $endKm, completedAt: $completedAt, checkpointAttributes: $endCheckpointAttrs);
         } else {
-            // Còn orders chưa xong → driver_swap, tính partial km
+            // Còn orders chưa xong hoặc BDSC bàn giao nằm xưởng → driver_swap, tính partial km
             DB::transaction(function () use ($trip, $endKm, $completedAt, $validated) {
                 app(DriverSwapService::class)->handOverWithKm($trip, $endKm, includeAssignedOrders: true);
 
@@ -352,7 +358,7 @@ class TripController extends Controller
                     $trip->vehicle->save();
                 }
 
-                // Tạo checkpoint đảo lái cho từng order trong trip
+                // Tạo checkpoint đảo lái cho từng order trong trip (hoặc order_id = null với BDSC)
                 app(CheckpointFactory::class)->create(
                     $trip,
                     [

@@ -17,6 +17,7 @@ import { api, type ShiftVehicleOption } from "../src/lib/api";
 import { showAlert } from "../src/lib/alert";
 import { formatKmInput, parseKmInput } from "../src/lib/format";
 import { Ionicons } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { getFastGpsCoordinates } from "../src/lib/location";
 
 const shiftOptions = [
@@ -28,6 +29,7 @@ const shiftOptions = [
 const INCOMPLETE_ORDER_STATUSES = ["sent", "in_transit", "assigned"];
 
 export default function ShiftScreen() {
+  const insets = useSafeAreaInsets();
   const { token, setAuth, shift, setShift } = useAuth();
   const { showLoading, hideLoading } = useLoading();
   const [loading, setLoading] = useState(false);
@@ -411,7 +413,7 @@ export default function ShiftScreen() {
             </View>
           </ScrollView>
 
-          <View style={s.footer}>
+          <View style={[s.footer, { paddingBottom: Math.max(14, insets.bottom + 14) }]}>
             <TouchableOpacity
               style={[s.startBtn, (!selectedShiftType || loading) && s.btnDisabled]}
               onPress={handleStartShift}
@@ -431,7 +433,7 @@ export default function ShiftScreen() {
       ) : (
         <ScrollView
           style={s.scroll}
-          contentContainerStyle={s.scrollContent}
+          contentContainerStyle={[s.scrollContent, { paddingBottom: Math.max(24, insets.bottom + 24) }]}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
         >

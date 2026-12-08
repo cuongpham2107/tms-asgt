@@ -8,6 +8,7 @@ use App\Enums\LocationType;
 use App\Enums\OrderStatus;
 use App\Enums\Priority;
 use App\Enums\TripStatus;
+use App\Enums\VehicleOwnerType;
 use App\Filament\Resources\Customers\Schemas\CustomerForm;
 use App\Filament\Resources\Locations\Schemas\LocationForm;
 use App\Models\Area;
@@ -116,7 +117,7 @@ abstract class CreatesOrderTransportCards
     /**
      * @return array<int, array<string, mixed>>
      */
-    protected static function resolveDriverCards(): array
+    public static function resolveDriverCards(): array
     {
         return Cache::remember(TransportCardsCache::DRIVER_KEY, now()->addMinutes(15), function (): array {
             $todayShift = ShiftScheduleService::determineShift();
@@ -247,6 +248,65 @@ abstract class CreatesOrderTransportCards
                 })
                 ->all();
         });
+    }
+
+    /**
+     * Danh sách xe công ty dùng cho chuyến BDSC (bao gồm cả xe đang OFF / BDSC).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    protected static function resolveBdscVehicleCards(): array
+    {
+        $vehicles = Vehicle::query()
+            ->select([
+                'id',
+                'plate_number',
+                'vehicle_type',
+                'make',
+                'load_capacity',
+                'current_driver_id',
+                'even_driver_id',
+                'odd_driver_id',
+                'status',
+                'current_mileage',
+                'type',
+                'gps_lat',
+                'gps_lng',
+                'dangerous_goods_permit_number',
+                'dangerous_goods_permit_expiry_date',
+            ])
+            ->where('is_active', true)
+            ->where('type', VehicleOwnerType::Company->value)
+            ->with([
+                'driver.driverShifts' => fn ($q) => $q->whereNull('end_time'),
+                'evenDriver.driverShifts' => fn ($q) => $q->whereNull('end_time'),
+                'oddDriver.driverShifts' => fn ($q) => $q->whereNull('end_time'),
+                'drivers.driverShifts' => fn ($q) => $q->whereNull('end_time'),
+            ])
+            ->orderBy('plate_number')
+            ->get();
+
+        $vehicleIds = $vehicles->pluck('id')->all();
+
+        $activeOrdersByVehicle = self::activeOrdersWithTripsQuery()
+            ->whereIn('trips.vehicle_id', $vehicleIds)
+            ->groupBy('trips.vehicle_id')
+            ->selectRaw('trips.vehicle_id, count(*) as count')
+            ->pluck('count', 'trips.vehicle_id');
+
+        $vehicleLocations = self::resolveVehicleLocations($vehicles);
+
+        return $vehicles
+            ->map(function (Vehicle $vehicle) use ($vehicleLocations, $activeOrdersByVehicle): array {
+                $base = self::formatVehicleCardBase(
+                    $vehicle,
+                    $vehicleLocations[$vehicle->id] ?? null,
+                    (int) ($activeOrdersByVehicle[$vehicle->id] ?? 0),
+                );
+
+                return self::applyVehicleCardScoring($base, null, null);
+            })
+            ->all();
     }
 
     /**
@@ -803,10 +863,11 @@ abstract class CreatesOrderTransportCards
 
         $cacheKey = 'location-options-'.($resolvedAreaId ? (int) $resolvedAreaId : 'all');
 
-        return Cache::remember($cacheKey, now()->addMinutes(5), function () use ($resolvedAreaId): array {
+        return Cache::remember($cacheKey, now()->addMinutes(15), function () use ($resolvedAreaId): array {
             return Location::query()
                 ->select(['locations.id', 'locations.code'])
                 ->where('locations.is_active', true)
+                ->where('locations.loc_type', '!=', LocationType::Bdsc->value)
                 ->when($resolvedAreaId, fn ($query, $id) => $query->where(function ($q) use ($id) {
                     $q->whereHas('areas', fn ($sq) => $sq->where('areas.id', $id))
                         ->orWhere('locations.area_id', $id);
@@ -815,6 +876,40 @@ abstract class CreatesOrderTransportCards
                 ->pluck('locations.code', 'locations.id')
                 ->toArray();
         });
+    }
+
+    /**
+     * 3 điểm đi cố định cho chuyến BDSC: NBA, BN, TN.
+     *
+     * @return array<int, string>
+     */
+    public static function getBdscStartLocationOptions(): array
+    {
+        $order = ['NBA' => 1, 'BN' => 2, 'TN' => 3];
+
+        return Location::query()
+            ->where('is_active', true)
+            ->whereIn('code', array_keys($order))
+            ->get(['id', 'code', 'name'])
+            ->sortBy(fn (Location $loc): int => $order[$loc->code] ?? 99)
+            ->mapWithKeys(fn (Location $loc): array => [$loc->id => "{$loc->code} - {$loc->name}"])
+            ->all();
+    }
+
+    /**
+     * Danh sách xưởng / trạm đăng kiểm phục vụ BDSC (loc_type = bdsc).
+     *
+     * @return array<int, string>
+     */
+    public static function getBdscLocationOptions(): array
+    {
+        return Location::query()
+            ->where('is_active', true)
+            ->where('loc_type', LocationType::Bdsc->value)
+            ->orderBy('name')
+            ->get(['id', 'code', 'name'])
+            ->mapWithKeys(fn (Location $loc): array => [$loc->id => $loc->name])
+            ->all();
     }
 
     public static function resolveLocationName(mixed $locationId): ?string

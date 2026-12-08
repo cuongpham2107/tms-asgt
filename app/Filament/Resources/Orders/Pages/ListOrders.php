@@ -10,6 +10,7 @@ use App\Filament\Resources\Orders\Actions\CreateOrderHHHKAction;
 use App\Filament\Resources\Orders\Actions\CreateOrderHNAction;
 use App\Filament\Resources\Orders\Actions\ExportOrdersExcelAction;
 use App\Filament\Resources\Orders\OrderResource;
+use App\Filament\Resources\Trips\Actions\CreateBdscTripAction;
 use App\Models\Area;
 use App\Models\Order;
 use App\Models\User;
@@ -157,6 +158,7 @@ class ListOrders extends ListRecords
             CreateOrderHHHKAction::make(),
             CreateOrderHNAction::make(),
             CreateBulkOrdersAction::make(),
+            CreateBdscTripAction::make(),
         ];
     }
 

@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Trips\Actions;
 
 use App\Enums\CheckpointType;
+use App\Enums\LocationType;
 use App\Enums\TripStatus;
 use App\Enums\VehicleOwnerType;
 use App\Filament\Resources\Orders\Actions\Concerns\CreatesOrderTransportCards;
@@ -99,6 +100,7 @@ class CreateEmptyRunAction
                     ->label('Điểm đi')
                     ->options(fn (): array => Location::query()
                         ->where('is_active', true)
+                        ->where('loc_type', '!=', LocationType::Bdsc->value)
                         ->orderBy('code')
                         ->pluck('code', 'id')
                         ->all())
@@ -111,6 +113,7 @@ class CreateEmptyRunAction
                     ->label('Điểm đến')
                     ->options(fn (): array => Location::query()
                         ->where('is_active', true)
+                        ->where('loc_type', '!=', LocationType::Bdsc->value)
                         ->orderBy('code')
                         ->pluck('code', 'id')
                         ->all())

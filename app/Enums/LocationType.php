@@ -11,6 +11,7 @@ enum LocationType: string implements HasColor, HasLabel
     case Delivery = 'delivery';
     case Warehouse = 'warehouse';
     case Other = 'other';
+    case Bdsc = 'bdsc';
 
     public function getLabel(): string
     {
@@ -19,6 +20,7 @@ enum LocationType: string implements HasColor, HasLabel
             self::Delivery => 'Điểm giao hàng',
             self::Warehouse => 'Kho hàng',
             self::Other => 'Khác',
+            self::Bdsc => 'BDSC',
         };
     }
 
@@ -29,6 +31,7 @@ enum LocationType: string implements HasColor, HasLabel
             self::Delivery => 'success',
             self::Warehouse => 'primary',
             self::Other => 'gray',
+            self::Bdsc => 'warning',
         };
     }
 }

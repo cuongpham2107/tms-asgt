@@ -411,6 +411,10 @@ class Vehicle extends Model
                     continue;
                 }
 
+                if ($t->is_bdsc && $t->driver_id === null) {
+                    continue;
+                }
+
                 // 0. ƯU TIÊN CAO NHẤT: Bất kỳ chuyến nào của xe đang bị Tạm dừng (Báo sai Km chưa xử lý)
                 if ($t->isPaused()) {
                     if ($bestPaused === null || $t->id > $bestPaused->id) {
@@ -475,6 +479,9 @@ class Vehicle extends Model
         $pausedTrip = $this->trips()
             ->where('status', '!=', TripStatus::Cancelled->value)
             ->where(function (Builder $q) {
+                $q->where('is_bdsc', false)->orWhereNotNull('driver_id');
+            })
+            ->where(function (Builder $q) {
                 $q->where('is_paused', true)
                     ->orWhereHas('kmReports', fn ($kr) => $kr->where('status', 'pending'));
             })
@@ -488,6 +495,9 @@ class Vehicle extends Model
         // 1. Tìm chuyến đang chạy thực tế
         $inProgressTrip = $this->trips()
             ->whereNotIn('status', [TripStatus::Cancelled->value, TripStatus::Pending->value])
+            ->where(function (Builder $q) {
+                $q->where('is_bdsc', false)->orWhereNotNull('driver_id');
+            })
             ->whereDoesntHave('checkpoints', fn (Builder $q) => $q->where('checkpoint_type', CheckpointType::End->value))
             ->where(function (Builder $q) use ($shiftStart, $shiftEnd) {
                 $q->whereIn('status', [
@@ -518,6 +528,9 @@ class Vehicle extends Model
         // 2. Chuyến chờ chạy kế tiếp trong ca 08:00 -> 08:00 (xe thuê ngoài lấy toàn bộ chuyến Pending)
         return $this->trips()
             ->where('status', TripStatus::Pending->value)
+            ->where(function (Builder $q) {
+                $q->where('is_bdsc', false)->orWhereNotNull('driver_id');
+            })
             ->when(! $this->isRent(), function (Builder $q) use ($shiftStart, $shiftEnd) {
                 $q->where(function (Builder $sub) use ($shiftStart, $shiftEnd) {
                     $sub->whereBetween('started_at', [$shiftStart, $shiftEnd])

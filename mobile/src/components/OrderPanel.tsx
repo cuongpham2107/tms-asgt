@@ -33,7 +33,7 @@ import {
     promptEnableGps,
 } from "../lib/location";
 import { Ionicons } from "@expo/vector-icons";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 // Trên một số máy Android (Samsung One UI) bàn phím hiện lên rồi tự đóng ngay sau cú chạm
 // đầu tiên. Nếu blur xảy ra quá sớm và người dùng chưa bấm sang nút khác, tự focus lại.
@@ -129,6 +129,7 @@ export default function OrderPanel({
     tripCheckpoints,
     tripStartKm = null,
 }: OrderPanelProps) {
+    const insets = useSafeAreaInsets();
     const { token, shift, setShift } = useAuth();
     const { showLoading, hideLoading } = useLoading();
     const isSwapped = order?.is_swapped || false;
@@ -1668,7 +1669,7 @@ export default function OrderPanel({
                     </View>
                 )}
 
-                {!embedded && <View style={{ height: 40 }} />}
+                {!embedded && <View style={{ height: 40 + insets.bottom }} />}
             </Scroll>
             <KmConfirmModal
                 visible={!!pendingConfirm}

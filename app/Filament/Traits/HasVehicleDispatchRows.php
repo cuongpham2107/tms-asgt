@@ -40,7 +40,10 @@ trait HasVehicleDispatchRows
                     ->latest('start_time')
                     ->with(['driver.driverShifts' => fn ($sq) => $sq->whereNull('end_time')]),
                 'trips' => function ($q) use ($shiftStart, $shiftEnd, $runningValues, $isRent) {
-                    $q->where(function ($sub) use ($shiftStart, $shiftEnd, $runningValues, $isRent) {
+                    $q->where(function ($bdscQ) {
+                        $bdscQ->where('is_bdsc', false)
+                            ->orWhereNotNull('driver_id');
+                    })->where(function ($sub) use ($shiftStart, $shiftEnd, $runningValues, $isRent) {
                         $sub->whereBetween('started_at', [$shiftStart, $shiftEnd])
                             ->orWhereBetween('completed_at', [$shiftStart, $shiftEnd])
                             ->orWhere(function ($pendingQ) use ($shiftStart, $shiftEnd, $isRent) {

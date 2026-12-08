@@ -15,6 +15,7 @@ import { useAuth } from "../src/lib/auth";
 import { useLoading } from "../src/lib/loading";
 import { api, OvertimeRegistrationResource } from "../src/lib/api";
 import { Ionicons } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 interface DayOption {
   dateString: string; // YYYY-MM-DD
@@ -57,6 +58,7 @@ function notify(title: string, message: string) {
 }
 
 export default function OvertimeRegistrationScreen() {
+  const insets = useSafeAreaInsets();
   const { token } = useAuth();
   const { showLoading, hideLoading } = useLoading();
 
@@ -221,7 +223,7 @@ export default function OvertimeRegistrationScreen() {
   return (
     <ScrollView
       style={s.container}
-      contentContainerStyle={s.contentContainer}
+      contentContainerStyle={[s.contentContainer, { paddingBottom: 40 + insets.bottom }]}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"

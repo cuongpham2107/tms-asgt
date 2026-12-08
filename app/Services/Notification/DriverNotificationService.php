@@ -112,6 +112,40 @@ class DriverNotificationService
     }
 
     /**
+     * Gửi push notification khi phân công chuyến BDSC cho lái xe.
+     */
+    public function sendBdscTripDispatched(Trip $trip): bool
+    {
+        $driver = $this->resolveDriverForTrip($trip);
+
+        if ($driver === null) {
+            Log::info("DriverNotification: Chuyến BDSC #{$trip->trip_code} chưa có lái xe để gửi thông báo.");
+
+            return false;
+        }
+
+        $trip->loadMissing(['startLocation', 'endLocation', 'vehicle']);
+        $from = $trip->startLocation?->code;
+        $to = $trip->endLocation?->name ?? $trip->endLocation?->code;
+        $route = ($from && $to) ? "{$from} → {$to}" : ($to ?? $from ?? $trip->trip_code);
+        $types = $trip->maintenanceTypesText();
+        $typeLabel = $types !== '' ? " [{$types}]" : '';
+
+        $title = "Chuyến BDSC mới: {$route}";
+        $body = "Xe {$trip->vehicle?->plate_number}{$typeLabel} — {$route}".($trip->note ? ". Ghi chú: {$trip->note}" : '');
+
+        $data = [
+            'type' => 'bdsc_trip_dispatched',
+            'trip_id' => (string) $trip->id,
+            'trip_code' => (string) $trip->trip_code,
+            'is_bdsc' => 'true',
+            'is_empty_run' => 'true',
+        ];
+
+        return $this->sendToDriver($driver, $title, $body, $data);
+    }
+
+    /**
      * Gửi push notification khi một đơn hàng được gán và gửi ngay (createSingleOrder / send_immediately).
      */
     public function sendOrderAssigned(Order $order, ?Trip $trip = null): bool

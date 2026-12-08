@@ -206,6 +206,8 @@ const RUNNING_STATUS_LABELS = new Set<string>([
     "Đi giao hàng",
     "Đến giao hàng",
     "Đảo lái",
+    "Đảo lái BDSC",
+    "BDSC",
     "Tạm dừng (Sửa Km)",
     "Đã giao",
 ]);

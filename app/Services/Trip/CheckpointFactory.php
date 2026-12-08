@@ -31,7 +31,8 @@ class CheckpointFactory
     }
 
     /**
-     * Nhánh A: tạo checkpoint cho đơn duy nhất của trip (trip không có đơn → không tạo).
+     * Nhánh A: tạo checkpoint cho đơn duy nhất của trip (chuyến BDSC không có đơn → order_id = null;
+     * chuyến không hàng thường không có đơn → không tạo).
      *
      * @return Collection<int, TripCheckpoint>
      */
@@ -39,13 +40,17 @@ class CheckpointFactory
     {
         $order = $trip->orders->first();
 
-        if ($order === null) {
+        if ($order === null && ! $trip->is_bdsc) {
             return collect();
         }
 
         if ($type !== CheckpointType::DriverSwap) {
             $existing = TripCheckpoint::where('trip_id', $trip->id)
-                ->where('order_id', $order->id)
+                ->when(
+                    $order !== null,
+                    fn ($q) => $q->where('order_id', $order->id),
+                    fn ($q) => $q->whereNull('order_id'),
+                )
                 ->where('checkpoint_type', $type->value)
                 ->first();
 
@@ -57,7 +62,7 @@ class CheckpointFactory
         }
 
         return collect([TripCheckpoint::create(
-            $this->buildData($trip, $payload, $type, $order->id, $payload['delivery_point_id'] ?? null)
+            $this->buildData($trip, $payload, $type, $order?->id, $payload['delivery_point_id'] ?? null)
         )]);
     }
 
@@ -100,7 +105,7 @@ class CheckpointFactory
         Trip $trip,
         array $payload,
         CheckpointType $type,
-        int $orderId,
+        ?int $orderId,
         ?int $deliveryPointId,
     ): array {
         // Auto-fill km_reading from vehicle for started checkpoint

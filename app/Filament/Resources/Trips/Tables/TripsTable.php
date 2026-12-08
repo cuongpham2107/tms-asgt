@@ -97,6 +97,13 @@ class TripsTable extends BaseTable
                     ->weight(FontWeight::Bold)
                     ->alignCenter()
                     ->state(function (Trip $record): string {
+                        if ($record->is_bdsc) {
+                            $types = $record->maintenanceTypesText();
+                            $note = filled($record->note) ? '<span class="text-xs text-gray-500 dark:text-gray-400">'.e(str($record->note)->limit(45)).'</span>' : '';
+
+                            return '<div class="flex flex-col items-center gap-0.5"><span class="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-200">'.e($types ?: 'BDSC').'</span>'.$note.'</div>';
+                        }
+
                         $codes = $record->orders->pluck('order_code')->filter()->values();
                         if ($codes->isEmpty()) {
                             return '—';
@@ -388,6 +395,10 @@ class TripsTable extends BaseTable
             return '<span class="fi-badge inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium" style="background-color: '.$c['bg'].'; color: '.$c['text'].';">'.$type->getLabel().'</span>';
         })->implode(' ');
 
+        if ($record->is_bdsc) {
+            $badges = '<span class="fi-badge inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold" style="background-color: #ffedd5; color: #c2410c;">BDSC</span>';
+        }
+
         $html = '<div class="flex flex-col">';
         if ($vehicle->type === VehicleOwnerType::Rent) {
             $html .= '<div class="mt-0.5 flex flex-col gap-0.5 leading-tight">';
@@ -445,7 +456,9 @@ class TripsTable extends BaseTable
         $orders = $record->orders->sortBy('planned_loading_at');
 
         if ($orders->isEmpty()) {
-            return $record->endLocation?->code ?? '—';
+            return $record->is_bdsc
+                ? ($record->endLocation?->name ?? $record->endLocation?->code ?? '—')
+                : ($record->endLocation?->code ?? '—');
         }
 
         // Điểm xe đã thực sự giao theo thứ tự mốc hành trình, để lộ trình đúng khi lái xe giao khác thứ tự dự kiến.

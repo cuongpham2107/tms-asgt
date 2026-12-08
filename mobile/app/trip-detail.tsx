@@ -30,6 +30,7 @@ import { showAlert, showConfirm } from "../src/lib/alert";
 import { clearNotificationBadge, useRefreshOnNotification } from "../src/lib/notifications";
 import { formatKmInput, parseKmInput } from "../src/lib/format";
 import { Ionicons } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Location from "expo-location";
 import {
     getRequiredGpsCoordinates,
@@ -125,6 +126,7 @@ const localISO = (d: Date = new Date()) => {
 };
 
 export default function TripDetailScreen() {
+    const insets = useSafeAreaInsets();
     const { token, shift, setShift } = useAuth();
     const router = useRouter();
     const { showLoading, hideLoading } = useLoading();
@@ -141,6 +143,7 @@ export default function TripDetailScreen() {
     const [startKmInput, setStartKmInput] = useState("");
     const [returnStarted, setReturnStarted] = useState(false);
     const [showCompleteModal, setShowCompleteModal] = useState(false);
+    const [completeAsHandover, setCompleteAsHandover] = useState(false);
     const [showReportModal, setShowReportModal] = useState(false);
     const [reportKm, setReportKm] = useState("");
     const [reportReason, setReportReason] = useState(KM_REASONS[0]);
@@ -411,6 +414,10 @@ export default function TripDetailScreen() {
         (isInProgressTrip || (isReturnTrip && currentStatus !== "completed")) &&
         !isSwapped &&
         (isCurrentShift || isInProgressTrip);
+    const isBdsc = Boolean(detail?.is_bdsc ?? trip?.is_bdsc);
+    const bdscTypes: string[] = detail?.maintenance_type_labels || trip?.maintenance_type_labels || [];
+    const bdscNote: string = detail?.note ?? trip?.note ?? "";
+    const bdscPlannedAt: string | null = detail?.planned_at ?? trip?.planned_at ?? null;
     const isEmptyRun =
         (detail?.is_empty_run ?? trip?.is_empty_run ?? false) === true ||
         currentStatus === "return_trip";
@@ -443,7 +450,7 @@ export default function TripDetailScreen() {
         orders.some((o: any) => o.status !== "completed" || !orderHasEndCheckpoint(o));
     const showStickyCompleteBar =
         canComplete && (isReturnTrip || orders.length === 0 || !hasOrdersAwaitingEnd);
-    const showHandover = canComplete && hasIncompleteOrders && !isReturnTrip;
+    const showHandover = canComplete && !isReturnTrip && (hasIncompleteOrders || isBdsc);
     // Đã bàn giao (đảo lái) thì không còn báo sai lệch km cho chuyến này
     const showReportKm =
         !isSwapped && (isCurrentShift || isInProgressTrip) && !isOrderDone && currentStatus !== "driver_swap";
@@ -695,9 +702,9 @@ export default function TripDetailScreen() {
         });
     };
 
-    const [geofenceBlock, setGeofenceBlock] = useState<{ error: GeofenceError; km: number } | null>(null);
+    const [geofenceBlock, setGeofenceBlock] = useState<{ error: GeofenceError; km: number; handover?: boolean } | null>(null);
 
-    const doComplete = async (km: number) => {
+    const doComplete = async (km: number, handover = false) => {
         if (!tripId || !token) return;
         setCompleting(true);
         showLoading();
@@ -712,15 +719,20 @@ export default function TripDetailScreen() {
                 km,
                 token,
                 gpsRes.coords ?? undefined,
+                handover,
             );
             const hasIncomplete = orders.some(
                 (o: any) => o.status !== "completed",
             );
             showAlert(
                 "Thành công",
-                hasIncomplete
-                    ? "Chuyến → Đảo lái (đơn chưa xong)"
-                    : "Đã kết thúc chuyến",
+                isBdsc
+                    ? handover
+                        ? "Đã bàn giao xe BDSC (đảo lái)"
+                        : "Đã kết thúc chuyến BDSC"
+                    : hasIncomplete
+                      ? "Chuyến → Đảo lái (đơn chưa xong)"
+                      : "Đã kết thúc chuyến",
             );
             setShowCompleteModal(false);
             // Tải lại cả chuyến lẫn khung đơn nhúng để giao diện chuyển sang trạng thái mới (đảo lái/hoàn thành)
@@ -734,7 +746,7 @@ export default function TripDetailScreen() {
             ]);
         } catch (e: any) {
             if (e.geofence) {
-                setGeofenceBlock({ error: e.geofence, km });
+                setGeofenceBlock({ error: e.geofence, km, handover });
             } else {
                 showAlert("Lỗi", e.message);
             }
@@ -846,6 +858,7 @@ export default function TripDetailScreen() {
                             // Lấy số Km tài xế vừa nhập ở khung bên ngoài (nếu khác Km xe hiện tại);
                             // ngược lại để trống để tài xế chủ động nhập Km thực tế trên đồng hồ.
                             setCompleteKm(typedKm && typedKm !== baseKm ? typedKm : "");
+                            setCompleteAsHandover(true);
                             setShowCompleteModal(true);
                         }}
                         disabled={completing}
@@ -857,7 +870,11 @@ export default function TripDetailScreen() {
                             color="#B45309"
                         />
                         <Text style={s.actionRowText}>
-                            {completing ? "Đang xử lý..." : "Bàn giao chuyến"}
+                            {completing
+                                ? "Đang xử lý..."
+                                : isBdsc
+                                  ? "Bàn giao xe"
+                                  : "Bàn giao chuyến"}
                         </Text>
                     </TouchableOpacity>
                 )}
@@ -966,14 +983,28 @@ export default function TripDetailScreen() {
                             </Text>
                         </View>
                     </View>
-                    {isEmptyRun && (
-                        <View style={s.badgeEmptyRow}>
-                            <View style={s.badgeEmpty}>
-                                <Text style={s.badgeEmptyText}>
-                                    Chuyến không hàng
-                                </Text>
+                    {isBdsc ? (
+                        <View style={s.badgeBdscRow}>
+                            <View style={s.badgeBdsc}>
+                                <Ionicons name="build" size={12} color="#fff" />
+                                <Text style={s.badgeEmptyText}>BDSC</Text>
                             </View>
+                            {bdscTypes.map((label: string) => (
+                                <View key={label} style={s.badgeBdscType}>
+                                    <Text style={s.badgeBdscTypeText}>{label}</Text>
+                                </View>
+                            ))}
                         </View>
+                    ) : (
+                        isEmptyRun && (
+                            <View style={s.badgeEmptyRow}>
+                                <View style={s.badgeEmpty}>
+                                    <Text style={s.badgeEmptyText}>
+                                        Chuyến không hàng
+                                    </Text>
+                                </View>
+                            </View>
+                        )
                     )}
                     {(detail?.route || trip?.route) && (
                         <View style={s.routeWrap}>
@@ -1060,7 +1091,11 @@ export default function TripDetailScreen() {
                                 color="#fff"
                             />
                             <Text style={s.actionBtnText}>
-                                {starting ? "Đang xử lý..." : "Bắt đầu chuyến"}
+                                {starting
+                                    ? "Đang xử lý..."
+                                    : isBdsc
+                                      ? "Bắt đầu chuyến BDSC"
+                                      : "Bắt đầu chuyến"}
                             </Text>
                         </TouchableOpacity>
                     )}
@@ -1366,16 +1401,73 @@ export default function TripDetailScreen() {
                 ) : (
                     <>
                         {orders.length === 0 ? (
-                            <View style={s.empty}>
-                                <Ionicons
-                                    name="cube-outline"
-                                    size={40}
-                                    color="#E5E7EB"
-                                />
-                                <Text style={s.emptyText}>
-                                    Chưa có đơn hàng
-                                </Text>
-                            </View>
+                            isBdsc ? (
+                                <>
+                                    <View style={s.pendingOrderCard}>
+                                        <View style={s.pendingOrderHeader}>
+                                            <Ionicons
+                                                name="build-outline"
+                                                size={16}
+                                                color="#D97706"
+                                            />
+                                            <Text style={s.pendingOrderTitle}>
+                                                Thông tin bảo dưỡng / sửa chữa
+                                            </Text>
+                                        </View>
+                                        <View style={s.pendingMetaList}>
+                                            <View style={s.pendingMetaRow}>
+                                                <Text style={s.pendingMetaLabel}>Loại hình</Text>
+                                                <Text style={s.pendingMetaValue}>
+                                                    {bdscTypes.length > 0 ? bdscTypes.join(", ") : "BDSC"}
+                                                </Text>
+                                            </View>
+                                            {(detail?.route || trip?.route) ? (
+                                                <View style={s.pendingMetaRow}>
+                                                    <Text style={s.pendingMetaLabel}>Tuyến</Text>
+                                                    <Text style={s.pendingMetaValue}>
+                                                        {detail?.route || trip?.route}
+                                                    </Text>
+                                                </View>
+                                            ) : null}
+                                            {bdscPlannedAt ? (
+                                                <View style={s.pendingMetaRow}>
+                                                    <Text style={s.pendingMetaLabel}>Dự kiến</Text>
+                                                    <Text style={s.pendingMetaValue}>
+                                                        {formatDateTimeHM(bdscPlannedAt)}
+                                                    </Text>
+                                                </View>
+                                            ) : null}
+                                        </View>
+                                        {bdscNote ? (
+                                            <View style={[s.pendingNotesBox, { backgroundColor: "#FFFBEB", borderColor: "#FDE68A" }]}>
+                                                <Text style={[s.pendingNotesLabel, { color: "#B45309" }]}>
+                                                    Nội dung BDSC:
+                                                </Text>
+                                                <Text style={s.pendingNotesText} selectable>
+                                                    {renderTextWithPhones(bdscNote)}
+                                                </Text>
+                                            </View>
+                                        ) : null}
+                                    </View>
+                                    {tripCheckpoints.length > 0 && (
+                                        <CheckpointTimeline
+                                            checkpoints={tripCheckpoints}
+                                            myDriverId={userId}
+                                        />
+                                    )}
+                                </>
+                            ) : (
+                                <View style={s.empty}>
+                                    <Ionicons
+                                        name="cube-outline"
+                                        size={40}
+                                        color="#E5E7EB"
+                                    />
+                                    <Text style={s.emptyText}>
+                                        Chưa có đơn hàng
+                                    </Text>
+                                </View>
+                            )
                         ) : (
                             orders.map((o: any, i: number) => {
                                 const orderDeliveryPoints: any[] = o.delivery_points || [];
@@ -1581,14 +1673,14 @@ export default function TripDetailScreen() {
 
                 <View
                     style={{
-                        height: showStickyCompleteBar ? 100 : 32,
+                        height: (showStickyCompleteBar ? 100 : 32) + insets.bottom,
                     }}
                 />
             </ScrollView>
 
             {/* Sticky bottom — Kết thúc chuyến */}
             {showStickyCompleteBar && (
-                <View style={s.stickyBar}>
+                <View style={[s.stickyBar, { paddingBottom: Math.max(16, insets.bottom + 12) }]}>
                     {isReturnTrip && (returnStarted || hasStarted) ? (
                         <TouchableOpacity
                             style={[
@@ -1639,6 +1731,7 @@ export default function TripDetailScreen() {
                                         : "";
                                 const typedKm = orderPanelKmRef.current.replace(/\D/g, "");
                                 setCompleteKm(typedKm && typedKm !== baseKm ? typedKm : baseKm);
+                                setCompleteAsHandover(false);
                                 setShowCompleteModal(true);
                             }}
                             disabled={completing}
@@ -1654,7 +1747,9 @@ export default function TripDetailScreen() {
                             >
                                 {completing
                                     ? "Đang xử lý..."
-                                    : "Kết thúc chuyến"}
+                                    : isBdsc
+                                      ? "Kết thúc BDSC"
+                                      : "Kết thúc chuyến"}
                             </Text>
                         </TouchableOpacity>
                     )}
@@ -2004,6 +2099,10 @@ export default function TripDetailScreen() {
                             },
                         ]}
                     >
+                        {(() => {
+                            const isHandoverMode = isBdsc ? completeAsHandover : hasIncompleteOrders;
+                            return (
+                                <>
                         {/* Header cố định */}
                         <View
                             style={{
@@ -2014,9 +2113,13 @@ export default function TripDetailScreen() {
                             }}
                         >
                             <Text style={[s.modalTitle, { marginBottom: 0, textAlign: "left", flex: 1 }]}>
-                                {hasIncompleteOrders
-                                    ? "Bàn giao chuyến chưa xong"
-                                    : "Kết thúc chuyến"}
+                                {isBdsc
+                                    ? isHandoverMode
+                                        ? "Bàn giao xe BDSC (Nằm xưởng)"
+                                        : "Kết thúc chuyến BDSC"
+                                    : hasIncompleteOrders
+                                      ? "Bàn giao chuyến chưa xong"
+                                      : "Kết thúc chuyến"}
                             </Text>
                             <TouchableOpacity
                                 onPress={() => setShowCompleteModal(false)}
@@ -2034,72 +2137,76 @@ export default function TripDetailScreen() {
                             keyboardShouldPersistTaps="handled"
                             keyboardDismissMode="on-drag"
                         >
-                            <Text style={s.modalSectionLabel}>
-                                Trạng thái đơn hàng ({orders.length})
-                            </Text>
-                            {orders.map((o: any, i: number) => {
-                                const hasEnd = (o.trip_checkpoints || []).some(
-                                    (cp: any) => cp.checkpoint_type === "end",
-                                );
-                                return (
-                                    <View
-                                        key={i}
-                                        style={{
-                                            flexDirection: "row",
-                                            justifyContent: "space-between",
-                                            alignItems: "center",
-                                            paddingVertical: 6,
-                                            borderBottomWidth: 1,
-                                            borderBottomColor: "#F3F4F6",
-                                        }}
-                                    >
-                                        <View style={{ flex: 1 }}>
-                                            <Text
+                            {!isBdsc && (
+                                <>
+                                    <Text style={s.modalSectionLabel}>
+                                        Trạng thái đơn hàng ({orders.length})
+                                    </Text>
+                                    {orders.map((o: any, i: number) => {
+                                        const hasEnd = (o.trip_checkpoints || []).some(
+                                            (cp: any) => cp.checkpoint_type === "end",
+                                        );
+                                        return (
+                                            <View
+                                                key={i}
                                                 style={{
-                                                    fontSize: 14,
-                                                    fontWeight: "600",
-                                                    color: "#111827",
+                                                    flexDirection: "row",
+                                                    justifyContent: "space-between",
+                                                    alignItems: "center",
+                                                    paddingVertical: 6,
+                                                    borderBottomWidth: 1,
+                                                    borderBottomColor: "#F3F4F6",
                                                 }}
                                             >
-                                                {o.order_code || `#${o.id}`}
-                                            </Text>
-                                        </View>
-                                        <Text
-                                            style={{
-                                                fontSize: 13,
-                                                color:
-                                                    o.status === "completed"
-                                                        ? "#059669"
-                                                        : "#D97706",
-                                                fontWeight: "600",
-                                                marginRight: 6,
-                                            }}
-                                        >
-                                            {orderStatusLabel[o.status] || o.status}
-                                        </Text>
-                                        {o.status === "completed" && (
-                                            <Text
-                                                style={{
-                                                    fontSize: 11,
-                                                    fontWeight: "700",
-                                                    color: hasEnd
-                                                        ? "#059669"
-                                                        : "#F59E0B",
-                                                }}
-                                            >
-                                                {hasEnd ? "✓ End" : "✗ End"}
-                                            </Text>
-                                        )}
-                                    </View>
-                                );
-                            })}
+                                                <View style={{ flex: 1 }}>
+                                                    <Text
+                                                        style={{
+                                                            fontSize: 14,
+                                                            fontWeight: "600",
+                                                            color: "#111827",
+                                                        }}
+                                                    >
+                                                        {o.order_code || `#${o.id}`}
+                                                    </Text>
+                                                </View>
+                                                <Text
+                                                    style={{
+                                                        fontSize: 13,
+                                                        color:
+                                                            o.status === "completed"
+                                                                ? "#059669"
+                                                                : "#D97706",
+                                                        fontWeight: "600",
+                                                        marginRight: 6,
+                                                    }}
+                                                >
+                                                    {orderStatusLabel[o.status] || o.status}
+                                                </Text>
+                                                {o.status === "completed" && (
+                                                    <Text
+                                                        style={{
+                                                            fontSize: 11,
+                                                            fontWeight: "700",
+                                                            color: hasEnd
+                                                                ? "#059669"
+                                                                : "#F59E0B",
+                                                        }}
+                                                    >
+                                                        {hasEnd ? "✓ End" : "✗ End"}
+                                                    </Text>
+                                                )}
+                                            </View>
+                                        );
+                                    })}
+                                </>
+                            )}
 
                             <View
                                 style={{
                                     flexDirection: "row",
                                     alignItems: "center",
                                     justifyContent: "space-between",
-                                    marginTop: 16,
+                                    marginTop: isBdsc ? 4 : 16,
                                     marginBottom: 6,
                                 }}
                             >
@@ -2118,7 +2225,7 @@ export default function TripDetailScreen() {
                             <TextInput
                                 style={s.modalKmInput}
                                 placeholder={
-                                    hasIncompleteOrders
+                                    isHandoverMode
                                         ? "Nhập Km thực tế trên đồng hồ"
                                         : "Km hiện tại"
                                 }
@@ -2154,7 +2261,7 @@ export default function TripDetailScreen() {
                                 return null;
                             })()}
 
-                            {hasIncompleteOrders && (
+                            {isHandoverMode && (
                                 <View
                                     style={{
                                         backgroundColor: "#FEF3C7",
@@ -2170,13 +2277,14 @@ export default function TripDetailScreen() {
                                             textAlign: "center",
                                         }}
                                     >
-                                        ⚠️ Bàn giao chuyến sẽ tạo Đảo lái cho đơn
-                                        chưa xong
+                                        {isBdsc
+                                            ? "⚠️ Xe nằm lại xưởng nhiều ngày — bàn giao xe để điều hành đảo lái khi xưởng hoàn tất."
+                                            : "⚠️ Bàn giao chuyến sẽ tạo Đảo lái cho đơn chưa xong"}
                                     </Text>
                                 </View>
                             )}
 
-                            {orders.some(
+                            {!isBdsc && orders.some(
                                 (o: any) =>
                                     o.status === "completed" &&
                                     !(o.trip_checkpoints || []).some(
@@ -2235,7 +2343,7 @@ export default function TripDetailScreen() {
                                 style={[
                                     s.modalBtn,
                                     {
-                                        backgroundColor: hasIncompleteOrders
+                                        backgroundColor: isHandoverMode
                                             ? "#D97706"
                                             : "#DC2626",
                                     },
@@ -2255,7 +2363,7 @@ export default function TripDetailScreen() {
                                         );
                                         return;
                                     }
-                                    doComplete(km);
+                                    doComplete(km, isBdsc && isHandoverMode);
                                 }}
                                 disabled={completing}
                             >
@@ -2264,12 +2372,17 @@ export default function TripDetailScreen() {
                                 >
                                     {completing
                                         ? "Đang xử lý..."
-                                        : hasIncompleteOrders
-                                          ? "Bàn giao"
+                                        : isHandoverMode
+                                          ? isBdsc
+                                            ? "Bàn giao xe"
+                                            : "Bàn giao"
                                           : "Kết thúc"}
                                 </Text>
                             </TouchableOpacity>
                         </View>
+                                </>
+                            );
+                        })()}
                     </View>
                 </KeyboardAvoidingView>
             </Modal>
@@ -2300,8 +2413,9 @@ export default function TripDetailScreen() {
                 onClose={() => setGeofenceBlock(null)}
                 onRetry={() => {
                     const km = geofenceBlock?.km;
+                    const handover = Boolean(geofenceBlock?.handover);
                     setGeofenceBlock(null);
-                    if (km != null) doComplete(km);
+                    if (km != null) doComplete(km, handover);
                 }}
             />
         </KeyboardAvoidingView>
@@ -2361,6 +2475,31 @@ const s = StyleSheet.create({
         justifyContent: "flex-end",
         marginTop: 8,
     },
+    badgeBdscRow: {
+        flexDirection: "row",
+        flexWrap: "wrap",
+        alignItems: "center",
+        gap: 6,
+        marginTop: 8,
+    },
+    badgeBdsc: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 4,
+        backgroundColor: "#EA580C",
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        borderRadius: 10,
+    },
+    badgeBdscType: {
+        backgroundColor: "#FFEDD5",
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: "#FED7AA",
+    },
+    badgeBdscTypeText: { color: "#C2410C", fontSize: 11, fontWeight: "700" },
     actionBtn: {
         flexDirection: "row",
         alignItems: "center",

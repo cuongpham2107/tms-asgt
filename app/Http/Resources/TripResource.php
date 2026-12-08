@@ -29,6 +29,10 @@ class TripResource extends JsonResource
             'total_km_loaded' => $this->total_km_loaded,
             'total_km_empty' => $this->total_km_empty,
             'is_empty_run' => $this->is_empty_run,
+            'is_bdsc' => (bool) $this->is_bdsc,
+            'maintenance_types' => $this->maintenance_types ?? [],
+            'maintenance_type_labels' => $this->maintenanceTypeLabels(),
+            'planned_at' => $this->planned_at?->toIso8601String(),
             'is_paused' => $this->isPaused(),
             'pause_reason' => $this->isPaused() ? ($this->paused_reason ?? 'Chờ điều chỉnh báo sai số Km') : null,
             'note' => $this->note,
@@ -101,7 +105,9 @@ class TripResource extends JsonResource
 
         if ($this->relationLoaded('startLocation') || $this->relationLoaded('endLocation')) {
             $from = $this->startLocation?->code;
-            $to = $this->endLocation?->code;
+            $to = $this->is_bdsc
+                ? ($this->endLocation?->name ?? $this->endLocation?->code)
+                : $this->endLocation?->code;
 
             if ($from && $to) {
                 return "{$from} → {$to}";

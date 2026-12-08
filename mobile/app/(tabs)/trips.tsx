@@ -570,6 +570,28 @@ export default function TripsScreen() {
                                             {item.vehicle?.plate_number ||
                                                 "Chưa gán xe"}
                                         </Text>
+                                        {item.is_bdsc && (
+                                            <View
+                                                style={{
+                                                    backgroundColor: "#FFEDD5",
+                                                    paddingHorizontal: 6,
+                                                    paddingVertical: 2,
+                                                    borderRadius: 5,
+                                                    borderWidth: 1,
+                                                    borderColor: "#FDBA74",
+                                                }}
+                                            >
+                                                <Text
+                                                    style={{
+                                                        fontSize: 10,
+                                                        fontWeight: "800",
+                                                        color: "#C2410C",
+                                                    }}
+                                                >
+                                                    BDSC
+                                                </Text>
+                                            </View>
+                                        )}
                                         {isCurrent && (
                                             <View
                                                 style={{
@@ -635,6 +657,20 @@ export default function TripsScreen() {
                                     ? fmt(handoverKm)
                                     : fmt(item.end_km)}
                             </Text>
+                            {item.is_bdsc && (
+                                <View style={{ marginTop: 6, gap: 2 }}>
+                                    {(item.maintenance_type_labels || []).length > 0 && (
+                                        <Text style={{ fontSize: 12, fontWeight: "700", color: "#C2410C" }}>
+                                            🔧 {item.maintenance_type_labels.join(" · ")}
+                                        </Text>
+                                    )}
+                                    {!!item.note && (
+                                        <Text style={{ fontSize: 12, color: "#4B5563" }} numberOfLines={2}>
+                                            📝 {item.note}
+                                        </Text>
+                                    )}
+                                </View>
+                            )}
                             {(() => {
                                 const loadingTimes = (item.orders || [])
                                     .map((o: any) => o.planned_loading_at)

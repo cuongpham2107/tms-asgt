@@ -22,15 +22,18 @@
 
     @include('filament.pages.partials.dispatch-table-styles')
 
-    {{-- Thanh chuyển đổi giữa Kiểm soát xe nhà, Kiểm soát xe thuê và Tổng hợp ca trực lái xe --}}
-    <div class="inline-flex items-center gap-1 rounded-xl bg-gray-100 p-1 ring-1 ring-gray-950/5 dark:bg-gray-800 dark:ring-white/10 w-fit">
+    {{-- Thanh chuyển đổi giữa Kiểm soát xe nhà, Kiểm soát xe thuê, Tổng hợp ca trực lái xe, Kế hoạch và Kế hoạch BDSC --}}
+    @php
+        $bdscPlanCount = $this->getBdscPlanCount();
+    @endphp
+    <div class="inline-flex flex-wrap items-center gap-1 rounded-xl bg-gray-100 p-1 ring-1 ring-gray-950/5 dark:bg-gray-800 dark:ring-white/10 w-fit">
         <button
             type="button"
             wire:click="switchTab('vehicles')"
             @class([
                 'inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer',
-                'bg-primary-600 text-white shadow-xs' => $activeTab === 'vehicles' || ! in_array($activeTab, ['rent', 'duty', 'plan'], true),
-                'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white' => in_array($activeTab, ['rent', 'duty', 'plan'], true),
+                'bg-primary-600 text-white shadow-xs' => $activeTab === 'vehicles' || ! in_array($activeTab, ['rent', 'duty', 'plan', 'bdsc_plan'], true),
+                'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white' => in_array($activeTab, ['rent', 'duty', 'plan', 'bdsc_plan'], true),
             ])
         >
             <x-filament::icon icon="heroicon-m-truck" class="h-4 w-4" />
@@ -75,12 +78,143 @@
             <x-filament::icon icon="heroicon-m-calendar-days" class="h-4 w-4" />
             <span>Kế hoạch</span>
         </button>
+
+        <button
+            type="button"
+            wire:click="switchTab('bdsc_plan')"
+            @class([
+                'inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer',
+                'bg-amber-600 text-white shadow-xs' => $activeTab === 'bdsc_plan',
+                'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white' => $activeTab !== 'bdsc_plan',
+            ])
+        >
+            <x-filament::icon icon="heroicon-m-wrench-screwdriver" class="h-4 w-4" />
+            <span>Kế hoạch BDSC</span>
+            @if ($bdscPlanCount > 0)
+                <span @class([
+                    'inline-flex items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none',
+                    'bg-white text-amber-700' => $activeTab === 'bdsc_plan',
+                    'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200' => $activeTab !== 'bdsc_plan',
+                ])>
+                    {{ $bdscPlanCount }}
+                </span>
+            @endif
+        </button>
     </div>
 
     @if ($activeTab === 'plan')
         {{-- Đơn nháp sắp đóng hàng (React vẽ); nút Gán lái, xe mở action của page --}}
         <div class="fi-js-widget-bare">
             @livewire(\App\Filament\Widgets\DispatchPlanTable::class, ['dataVersion' => $this->dataVersion])
+        </div>
+    @elseif ($activeTab === 'bdsc_plan')
+        @php
+            $bdscPlanTrips = $this->getBdscPlanTrips();
+        @endphp
+
+        <div class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <h3 class="text-sm font-bold text-gray-900 dark:text-white">
+                        Danh sách xe chờ gán lái đi BDSC ({{ $bdscPlanTrips->count() }})
+                    </h3>
+                    <p class="text-xs text-gray-500 dark:text-gray-400">
+                        Các chuyến bảo dưỡng / sửa chữa / đăng kiểm đã tạo nhưng chưa gán lái xe — ca trực bấm Gán lái để đưa xe ra xưởng.
+                    </p>
+                </div>
+
+                @if (auth()->user()?->can('create', \App\Models\Trip::class))
+                    <button
+                        type="button"
+                        wire:click="openCreateBdscTrip"
+                        class="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-amber-700 transition cursor-pointer"
+                    >
+                        <x-filament::icon icon="heroicon-m-plus" class="h-4 w-4" />
+                        <span>Tạo chuyến đi sửa chữa</span>
+                    </button>
+                @endif
+            </div>
+
+            <div class="dispatch-table-container overflow-auto rounded-xl ring-1 ring-gray-950/5 dark:ring-white/10 bg-white dark:bg-gray-900 shadow-xs">
+                <table class="dispatch-table w-full text-xs border-collapse font-sans">
+                    <thead class="sticky top-0 z-10 shadow-sm">
+                        <tr class="text-white text-[11px] font-bold tracking-wide uppercase dark:bg-slate-950" style="background-color: rgb(30 58 95)">
+                            <th class="border-r border-b border-white/10 py-2.5 px-2 text-center whitespace-nowrap">STT</th>
+                            <th class="border-r border-b border-white/10 py-2.5 px-3 text-left whitespace-nowrap">Mã chuyến</th>
+                            <th class="border-r border-b border-white/10 py-2.5 px-3 text-left whitespace-nowrap">Biển số xe</th>
+                            <th class="border-r border-b border-white/10 py-2.5 px-3 text-left whitespace-nowrap">Loại hình BDSC</th>
+                            <th class="border-r border-b border-white/10 py-2.5 px-3 text-left whitespace-nowrap">Tuyến (Điểm đi → Xưởng)</th>
+                            <th class="border-r border-b border-white/10 py-2.5 px-3 text-center whitespace-nowrap">Thời gian dự kiến</th>
+                            <th class="border-r border-b border-white/10 py-2.5 px-3 text-left whitespace-nowrap">Ghi chú BDSC</th>
+                            <th class="border-r border-b border-white/10 py-2.5 px-3 text-left whitespace-nowrap">Người tạo</th>
+                            <th class="border-b border-white/10 py-2.5 px-3 text-center whitespace-nowrap">Thao tác</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-100 dark:divide-white/5">
+                        @forelse ($bdscPlanTrips as $idx => $planTrip)
+                            <tr class="dispatch-row {{ $idx % 2 === 0 ? 'bg-white dark:bg-gray-900' : 'bg-gray-50/40 dark:bg-white/[0.015]' }}">
+                                <td class="border-r border-gray-100 dark:border-white/5 px-2 py-2.5 text-center text-gray-500">{{ $idx + 1 }}</td>
+                                <td class="border-r border-gray-100 dark:border-white/5 px-3 py-2.5 font-mono font-semibold text-gray-700 dark:text-gray-200 whitespace-nowrap">{{ $planTrip->trip_code }}</td>
+                                <td class="border-r border-gray-100 dark:border-white/5 px-3 py-2.5 whitespace-nowrap">
+                                    <span class="font-bold text-primary-600 dark:text-primary-400">{{ $planTrip->vehicle?->plate_number ?? '—' }}</span>
+                                    @if ($planTrip->vehicle?->load_capacity)
+                                        <span class="text-[11px] text-gray-500 ml-1">{{ number_format((float) $planTrip->vehicle->load_capacity, 1, ',', '.') }}T</span>
+                                    @endif
+                                </td>
+                                <td class="border-r border-gray-100 dark:border-white/5 px-3 py-2.5">
+                                    <div class="flex flex-wrap gap-1">
+                                        @foreach ($planTrip->maintenanceTypeLabels() as $label)
+                                            <span class="inline-flex items-center rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-900/50 dark:text-amber-200">
+                                                {{ $label }}
+                                            </span>
+                                        @endforeach
+                                    </div>
+                                </td>
+                                <td class="border-r border-gray-100 dark:border-white/5 px-3 py-2.5 font-medium text-gray-900 dark:text-gray-100">
+                                    {{ $planTrip->startLocation?->code ?? '—' }} → {{ $planTrip->endLocation?->name ?? $planTrip->endLocation?->code ?? '—' }}
+                                </td>
+                                <td class="border-r border-gray-100 dark:border-white/5 px-3 py-2.5 text-center whitespace-nowrap text-gray-700 dark:text-gray-300">
+                                    {{ $planTrip->planned_at?->format('H:i d/m/Y') ?? '—' }}
+                                </td>
+                                <td class="border-r border-gray-100 dark:border-white/5 px-3 py-2.5 text-gray-700 dark:text-gray-300 max-w-xs">
+                                    <div class="whitespace-pre-wrap break-words">{{ $planTrip->note ?: '—' }}</div>
+                                </td>
+                                <td class="border-r border-gray-100 dark:border-white/5 px-3 py-2.5 whitespace-nowrap text-gray-600 dark:text-gray-300">
+                                    {{ $planTrip->createdBy?->name ?? '—' }}
+                                </td>
+                                <td class="px-3 py-2.5 text-center whitespace-nowrap">
+                                    <div class="inline-flex items-center gap-1.5">
+                                        @if (auth()->user()?->can('Update:Trip'))
+                                            <button
+                                                type="button"
+                                                wire:click="openAssignBdscDriver({{ $planTrip->id }})"
+                                                class="inline-flex items-center gap-1 rounded-md bg-primary-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-primary-700 transition cursor-pointer"
+                                            >
+                                                <x-filament::icon icon="heroicon-m-user-plus" class="h-3.5 w-3.5" />
+                                                <span>Gán lái</span>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                wire:click="cancelBdscPlan({{ $planTrip->id }})"
+                                                wire:confirm="Bạn có chắc chắn muốn huỷ kế hoạch BDSC {{ $planTrip->trip_code }}?"
+                                                class="inline-flex items-center gap-1 rounded-md bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 ring-1 ring-inset ring-rose-600/20 hover:bg-rose-100 dark:bg-rose-950/40 dark:text-rose-300 transition cursor-pointer"
+                                            >
+                                                <span>Huỷ</span>
+                                            </button>
+                                        @endif
+                                    </div>
+                                </td>
+                            </tr>
+                        @empty
+                            <tr>
+                                <td colspan="9" class="py-10 text-center text-gray-500 italic">
+                                    Không có xe nào đang chờ gán lái đi BDSC.
+                                </td>
+                            </tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
         </div>
     @elseif ($activeTab === 'duty')
         @php

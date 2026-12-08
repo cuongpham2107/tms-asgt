@@ -24,13 +24,15 @@ use Illuminate\Support\Facades\Http;
 
 class LocationForm
 {
-    public static function configure(Schema $schema, mixed $defaultAreaId = null): Schema
+    public static function configure(Schema $schema, mixed $defaultAreaId = null, ?string $defaultLocType = null): Schema
     {
         // Embedded createOptionForm modals on non-Location forms (e.g. Order, Customer)
         // pass the parent schema's model unless Location is bound explicitly.
         if ($schema->getModel() !== Location::class) {
             $schema->model(Location::class);
         }
+
+        $initialLocType = $defaultLocType ?? LocationType::Warehouse->value;
 
         return $schema
             ->components([
@@ -42,7 +44,7 @@ class LocationForm
                     ->preload()
                     ->searchable()
                     ->native(false)
-                    ->required()
+                    ->required(fn (Get $get): bool => self::extractLocType($get('loc_type')) !== LocationType::Bdsc->value)
                     ->default(function () use ($defaultAreaId): array {
                         $val = value($defaultAreaId);
 
@@ -76,6 +78,7 @@ class LocationForm
                     ->relationship('billingZone', 'name')
                     ->searchable(['code', 'name'])
                     ->preload()
+                    ->hiddenJs("(\$get('loc_type') ?? '{$initialLocType}') === '".LocationType::Bdsc->value."'")
                     ->helperText('Các địa điểm cùng khu vực dùng chung đơn giá vận chuyển.'),
                 TextInput::make('name')
                     ->label('Tên địa điểm')
@@ -86,7 +89,8 @@ class LocationForm
                     ->label('Loại địa điểm')
                     ->prefixIcon(Heroicon::OutlinedTag)
                     ->options(LocationType::class)
-                    ->default(LocationType::Warehouse->value)
+                    ->default($initialLocType)
+                    ->live()
                     ->native(false)
                     ->required(),
                 Select::make('geofence_type')
@@ -303,5 +307,14 @@ class LocationForm
         }
 
         return $location->getKey();
+    }
+
+    private static function extractLocType(mixed $value): ?string
+    {
+        if ($value instanceof LocationType) {
+            return $value->value;
+        }
+
+        return is_string($value) && $value !== '' ? $value : null;
     }
 }

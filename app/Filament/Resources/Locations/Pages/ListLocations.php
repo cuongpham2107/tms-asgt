@@ -2,8 +2,10 @@
 
 namespace App\Filament\Resources\Locations\Pages;
 
+use App\Enums\LocationType;
 use App\Filament\Forms\Components\PillFilter;
 use App\Filament\Resources\Locations\LocationResource;
+use App\Filament\Resources\Locations\Schemas\LocationForm;
 use App\Models\Area;
 use App\Models\Location;
 use Filament\Actions\CreateAction;
@@ -20,7 +22,16 @@ class ListLocations extends ListRecords
     protected string $view = 'filament.resources.locations.pages.list-locations';
 
     #[Url]
+    public string $locationSheet = 'orders'; // orders | bdsc
+
+    #[Url]
     public string $areaFilter = 'all';
+
+    public function switchSheet(string $sheet): void
+    {
+        $this->locationSheet = in_array($sheet, ['orders', 'bdsc'], true) ? $sheet : 'orders';
+        $this->resetPage();
+    }
 
     public function getAreaFilters(): array
     {
@@ -37,7 +48,12 @@ class ListLocations extends ListRecords
     {
         return [
             CreateAction::make()
-                ->label('Tạo địa điểm')
+                ->label(fn (): string => $this->locationSheet === 'bdsc' ? 'Tạo địa điểm BDSC' : 'Tạo địa điểm')
+                ->schema(fn (Schema $schema): Schema => LocationForm::configure(
+                    $schema,
+                    null,
+                    $this->locationSheet === 'bdsc' ? LocationType::Bdsc->value : null,
+                ))
                 ->after(function (Location $record) {
                     if (! $record->area_id && $record->areas()->exists()) {
                         $record->updateQuietly(['area_id' => $record->areas()->first()?->id]);
@@ -66,6 +82,7 @@ class ListLocations extends ListRecords
     public function table(Table $table): Table
     {
         return parent::table($table)
+            ->defaultGroup($this->locationSheet === 'bdsc' ? null : 'area_id')
             ->modifyQueryUsing(function (Builder $query) {
                 return $this->applyActiveFilters($query);
             });
@@ -73,7 +90,12 @@ class ListLocations extends ListRecords
 
     protected function applyActiveFilters(Builder $query): Builder
     {
+        if ($this->locationSheet === 'bdsc') {
+            return $query->where('loc_type', LocationType::Bdsc->value);
+        }
+
         return $query
+            ->where('loc_type', '!=', LocationType::Bdsc->value)
             ->when(
                 $this->areaFilter !== 'all',
                 fn (Builder $q) => $q->where(function ($sq) {

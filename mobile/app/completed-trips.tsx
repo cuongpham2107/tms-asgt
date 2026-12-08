@@ -4,10 +4,12 @@ import { useFocusEffect } from "expo-router";
 import { api } from "../src/lib/api";
 import { useAuth } from "../src/lib/auth";
 import { Ionicons } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 const fmt = (v: any) => v != null ? parseInt(v).toLocaleString("vi-VN") : "-";
 
 export default function CompletedTripsScreen() {
+  const insets = useSafeAreaInsets();
   const { token } = useAuth();
   const [trips, setTrips] = useState<any[]>([]); const [loading, setLoading] = useState(true); const [refreshing, setRefreshing] = useState(false);
   const load = async () => {
@@ -23,13 +25,27 @@ export default function CompletedTripsScreen() {
   return (
     <FlatList data={trips} keyExtractor={(t) => String(t.id)} style={s.container}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#4F46E5" />}
-      contentContainerStyle={{ padding: 16, paddingTop: 8 }}
+      contentContainerStyle={{ padding: 16, paddingTop: 8, paddingBottom: 16 + insets.bottom }}
       ListEmptyComponent={<View style={s.empty}><Ionicons name="checkmark-circle-outline" size={48} color="#E5E7EB" /><Text style={s.emptyText}>{loading ? "Đang tải..." : "Chưa có chuyến hoàn thành"}</Text></View>}
       renderItem={({ item }) => (
         <View style={[s.card, { borderColor: "#A7F3D0" }]}>
           <View style={s.topRow}>
             <View style={s.iconBox}><Ionicons name="checkmark-circle" size={22} color="#059669" /></View>
-            <View style={{ flex: 1 }}><Text style={s.code}>{item.vehicle?.plate_number || "Chưa gán xe"}</Text></View>
+            <View style={{ flex: 1 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Text style={s.code}>{item.vehicle?.plate_number || "Chưa gán xe"}</Text>
+                {item.is_bdsc && (
+                  <View style={{ backgroundColor: "#FFEDD5", paddingHorizontal: 6, paddingVertical: 2, borderRadius: 5 }}>
+                    <Text style={{ fontSize: 10, fontWeight: "800", color: "#C2410C" }}>BDSC</Text>
+                  </View>
+                )}
+              </View>
+              {item.is_bdsc && (item.maintenance_type_labels || []).length > 0 && (
+                <Text style={{ fontSize: 11, color: "#C2410C", marginTop: 2 }} numberOfLines={1}>
+                  {item.maintenance_type_labels.join(" · ")}
+                </Text>
+              )}
+            </View>
             <View style={s.badge}><Text style={s.badgeText}>Hoàn thành</Text></View>
           </View>
           <View style={s.kmRow}>

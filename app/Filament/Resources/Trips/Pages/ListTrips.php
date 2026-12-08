@@ -7,6 +7,7 @@ use App\Enums\TripKmReportStatus;
 use App\Enums\TripStatus;
 use App\Filament\Forms\Components\OrderDateRangePicker;
 use App\Filament\Forms\Components\PillFilter;
+use App\Filament\Resources\Trips\Actions\CreateBdscTripAction;
 use App\Filament\Resources\Trips\Actions\CreateEmptyRunAction;
 use App\Filament\Resources\Trips\Actions\ExportTripsExcelAction;
 use App\Filament\Resources\Trips\TripResource;
@@ -112,6 +113,7 @@ class ListTrips extends ListRecords
         'HHHK' => ['label' => 'HHHK', 'color' => 'bg-blue-500'],
         'external' => ['label' => 'Hàng ngoài', 'color' => 'bg-amber-500'],
         'empty' => ['label' => 'Chuyến không hàng', 'color' => 'bg-violet-500'],
+        'bdsc' => ['label' => 'BDSC', 'color' => 'bg-orange-500'],
         'all' => ['label' => 'Tất cả', 'color' => 'bg-blue-600'],
     ];
 
@@ -180,6 +182,7 @@ class ListTrips extends ListRecords
         return [
             ExportTripsExcelAction::make(),
             CreateEmptyRunAction::make(),
+            CreateBdscTripAction::make(),
             // CreateOrderHHHKAction::make(),
             // CreateOrderHNAction::make(),
         ];
@@ -393,7 +396,14 @@ class ListTrips extends ListRecords
                 ->map(fn ($c): int => (int) $c)
                 ->toArray();
 
-            $counts['empty'] = (int) (clone $base)->whereDoesntHave('orders')->count();
+            $counts['empty'] = (int) (clone $base)
+                ->where('trips.is_bdsc', false)
+                ->whereDoesntHave('orders')
+                ->count();
+
+            $counts['bdsc'] = (int) (clone $base)
+                ->where('trips.is_bdsc', true)
+                ->count();
 
             $counts['all'] = (int) (clone $base)->count();
 
@@ -482,8 +492,12 @@ class ListTrips extends ListRecords
             ->when($except !== 'status' && $this->activeStatusFilter === 'all', fn (Builder $query): Builder => $query->whereNotIn('trips.status', [TripStatus::Completed->value, TripStatus::Delivered->value, TripStatus::Cancelled->value]))
             ->when($except !== 'vehicleOwner' && $this->vehicleOwner !== 'all', fn (Builder $query): Builder => $query->whereHas('vehicle', fn (Builder $q) => $q->where('type', $this->vehicleOwner)))
             ->when($except !== 'orderType' && $this->orderType !== 'all', function (Builder $query): Builder {
+                if ($this->orderType === 'bdsc') {
+                    return $query->where('trips.is_bdsc', true);
+                }
+
                 if ($this->orderType === 'empty') {
-                    return $query->whereDoesntHave('orders');
+                    return $query->where('trips.is_bdsc', false)->whereDoesntHave('orders');
                 }
 
                 return $query->whereHas('orders', fn (Builder $q): Builder => $q->where('type', $this->orderType));
@@ -589,8 +603,12 @@ class ListTrips extends ListRecords
             ->when(
                 $orderType !== 'all',
                 function (Builder $query) use ($orderType): Builder {
+                    if ($orderType === 'bdsc') {
+                        return $query->where('trips.is_bdsc', true);
+                    }
+
                     if ($orderType === 'empty') {
-                        return $query->whereDoesntHave('orders');
+                        return $query->where('trips.is_bdsc', false)->whereDoesntHave('orders');
                     }
 
                     return $query->whereHas('orders', fn (Builder $q): Builder => $q->where('type', $orderType));
@@ -731,8 +749,10 @@ class ListTrips extends ListRecords
             })
             ->when($this->orderType !== 'all', function (Builder $query) use ($actionRecordId): Builder {
                 return $query->where(function (Builder $q) use ($actionRecordId) {
-                    if ($this->orderType === 'empty') {
-                        $q->whereDoesntHave('orders');
+                    if ($this->orderType === 'bdsc') {
+                        $q->where('trips.is_bdsc', true);
+                    } elseif ($this->orderType === 'empty') {
+                        $q->where('trips.is_bdsc', false)->whereDoesntHave('orders');
                     } else {
                         $q->whereHas('orders', fn (Builder $sq) => $sq->where('type', $this->orderType));
                     }

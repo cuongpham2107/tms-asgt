@@ -12,7 +12,10 @@ use App\Enums\OrderType;
 use App\Enums\ShiftType;
 use App\Enums\TripStatus;
 use App\Enums\VehicleStatus;
+use App\Filament\Forms\Components\DriverPicker;
 use App\Filament\Resources\Orders\Actions\AssignTransportAction;
+use App\Filament\Resources\Orders\Actions\Concerns\CreatesOrderTransportCards;
+use App\Filament\Resources\Trips\Actions\CreateBdscTripAction;
 use App\Filament\Resources\Trips\Actions\EditTripAction;
 use App\Filament\Resources\Trips\Actions\ReassignDriverAction;
 use App\Filament\Resources\Trips\Actions\ResolveKmReportAction;
@@ -23,11 +26,13 @@ use App\Models\Order;
 use App\Models\Trip;
 use App\Models\User;
 use App\Models\Vehicle;
+use App\Services\Notification\DriverNotificationService;
 use App\Services\Shift\ShiftScheduleService;
 use BackedEnum;
 use BezhanSalleh\FilamentShield\Traits\HasPageShield;
 use Carbon\CarbonInterface;
 use Filament\Actions\Action;
+use Filament\Forms\Components\Placeholder;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Tables\Concerns\InteractsWithTable;
@@ -36,6 +41,8 @@ use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\HtmlString;
 use Illuminate\Support\Str;
 use Livewire\Attributes\On;
 use Livewire\Attributes\Url;
@@ -74,7 +81,7 @@ class VehicleDispatchBoard extends Page implements HasTable
     protected string $view = 'filament.pages.vehicle-dispatch-board';
 
     #[Url]
-    public string $activeTab = 'vehicles'; // vehicles, rent, duty, plan
+    public string $activeTab = 'vehicles'; // vehicles, rent, duty, plan, bdsc_plan
 
     #[Url]
     public string $dutyStationFilter = 'all';
@@ -279,6 +286,166 @@ class VehicleDispatchBoard extends Page implements HasTable
             ->after(fn () => $this->dataVersion++);
     }
 
+    /**
+     * Tab Kế hoạch BDSC: mở modal tạo chuyến BDSC mới.
+     */
+    public function openCreateBdscTrip(): void
+    {
+        $this->mountAction('create_bdsc_trip');
+    }
+
+    public function create_bdsc_tripAction(): Action
+    {
+        return CreateBdscTripAction::make('create_bdsc_trip')
+            ->after(fn () => $this->dataVersion++);
+    }
+
+    /**
+     * Tab Kế hoạch BDSC: bấm "Gán lái" cho chuyến BDSC chưa có tài xế.
+     */
+    public function openAssignBdscDriver(int $tripId): void
+    {
+        $this->mountAction('assign_bdsc_driver', ['trip' => $tripId]);
+    }
+
+    public function assign_bdsc_driverAction(): Action
+    {
+        return Action::make('assign_bdsc_driver')
+            ->label('Gán lái')
+            ->icon('heroicon-o-user-plus')
+            ->color('primary')
+            ->authorize(fn (): bool => auth()->user()?->can('Update:Trip') ?? false)
+            ->record(fn (array $arguments = []): ?Trip => isset($arguments['trip']) ? Trip::with(['vehicle', 'startLocation', 'endLocation'])->find($arguments['trip']) : null)
+            ->modal()
+            ->modalHeading(fn (?Trip $record): string => 'Gán lái xe đi BDSC — '.($record?->vehicle?->plate_number ?? $record?->trip_code ?? ''))
+            ->modalDescription('Chọn lái xe để đưa xe ra xưởng / trạm đăng kiểm. Chuyến sẽ được gửi ngay xuống App tài xế.')
+            ->modalSubmitActionLabel('Gán và Gửi lệnh')
+            ->schema([
+                Placeholder::make('bdsc_summary')
+                    ->label('Thông tin chuyến BDSC')
+                    ->content(function (?Trip $record): HtmlString {
+                        if (! $record) {
+                            return new HtmlString('—');
+                        }
+
+                        $plate = e($record->vehicle?->plate_number ?? '—');
+                        $types = e($record->maintenanceTypesText() ?: 'BDSC');
+                        $from = e($record->startLocation?->code ?? '—');
+                        $to = e($record->endLocation?->name ?? $record->endLocation?->code ?? '—');
+                        $note = filled($record->note) ? '<div class="mt-1 text-xs text-gray-600 dark:text-gray-300"><strong>Ghi chú:</strong> '.e($record->note).'</div>' : '';
+
+                        return new HtmlString(<<<HTML
+                            <div class="rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-sm dark:border-amber-800/60 dark:bg-amber-950/30">
+                                <div class="font-semibold text-gray-900 dark:text-white">{$plate} · {$types}</div>
+                                <div class="mt-0.5 text-xs text-gray-600 dark:text-gray-300">Tuyến: {$from} → {$to}</div>
+                                {$note}
+                            </div>
+                        HTML);
+                    }),
+                DriverPicker::make('driver_id')
+                    ->label('Lái xe')
+                    ->cards(fn (): array => CreatesOrderTransportCards::resolveDriverCards())
+                    ->searchPlaceholder('Tìm tên, email, SĐT...')
+                    ->required()
+                    ->validationMessages([
+                        'required' => 'Vui lòng chọn lái xe.',
+                    ]),
+            ])
+            ->action(function (?Trip $record, array $data): void {
+                if (! $record) {
+                    return;
+                }
+
+                $driverId = (int) ($data['driver_id'] ?? 0);
+                if ($driverId <= 0) {
+                    return;
+                }
+
+                DB::transaction(function () use ($record, $driverId): void {
+                    $activeShiftId = DriverShift::query()
+                        ->where('driver_id', $driverId)
+                        ->whereNull('end_time')
+                        ->value('id');
+
+                    $record->update([
+                        'driver_id' => $driverId,
+                        'shift_id' => $activeShiftId,
+                        'start_km' => $record->start_km ?? $record->vehicle?->current_mileage,
+                    ]);
+                });
+
+                CreatesOrderTransportCards::clearTransportCardsCache();
+                $record->refresh();
+
+                try {
+                    app(DriverNotificationService::class)->sendBdscTripDispatched($record);
+                } catch (\Throwable) {
+                }
+
+                $this->flushCachedTableRecords();
+                $this->dataVersion++;
+
+                Notification::make()
+                    ->success()
+                    ->title('Đã gán lái xe đi BDSC')
+                    ->body("Chuyến #{$record->trip_code} đã được gửi tới {$record->driver?->name}.")
+                    ->send();
+            });
+    }
+
+    /**
+     * Tab Kế hoạch BDSC: huỷ một chuyến kế hoạch chưa gán lái.
+     */
+    public function cancelBdscPlan(int $tripId): void
+    {
+        if (! (auth()->user()?->can('Update:Trip') ?? false)) {
+            Notification::make()
+                ->danger()
+                ->title('Không có quyền thao tác')
+                ->body('Bạn không có quyền huỷ kế hoạch BDSC.')
+                ->send();
+
+            return;
+        }
+
+        $trip = Trip::query()->bdscPlan()->find($tripId);
+        if (! $trip) {
+            return;
+        }
+
+        $trip->update([
+            'status' => TripStatus::Cancelled,
+            'cancelled_at' => now(),
+        ]);
+
+        $this->flushCachedTableRecords();
+        $this->dataVersion++;
+
+        Notification::make()
+            ->success()
+            ->title('Đã huỷ kế hoạch BDSC')
+            ->body("Đã huỷ kế hoạch BDSC #{$trip->trip_code}.")
+            ->send();
+    }
+
+    /**
+     * @return Collection<int, Trip>
+     */
+    public function getBdscPlanTrips(): Collection
+    {
+        return Trip::query()
+            ->bdscPlan()
+            ->with(['vehicle', 'startLocation', 'endLocation', 'createdBy'])
+            ->orderByRaw('COALESCE(planned_at, created_at) ASC')
+            ->orderBy('id')
+            ->get();
+    }
+
+    public function getBdscPlanCount(): int
+    {
+        return Trip::query()->bdscPlan()->count();
+    }
+
     public function getSelectedVehicleForSwap(): ?Vehicle
     {
         return $this->selectedVehicleIdForSwap ? Vehicle::find($this->selectedVehicleIdForSwap) : null;
@@ -439,25 +606,29 @@ class VehicleDispatchBoard extends Page implements HasTable
             'evenDriver',
             'oddDriver',
             'trips' => function ($q) use ($shiftStart, $shiftEnd, $runningValues, $runningSql, $isRentVehicle) {
-                $q->where(function (Builder $sub) use ($shiftStart, $shiftEnd, $runningValues, $isRentVehicle) {
-                    $sub->whereIn('status', $runningValues)
-                        ->orWhere(function (Builder $pendingSub) use ($shiftStart, $shiftEnd, $isRentVehicle) {
-                            $pendingSub->where('status', TripStatus::Pending->value)
-                                ->when(! $isRentVehicle, function (Builder $dateQ) use ($shiftStart, $shiftEnd) {
-                                    $dateQ->where(function (Builder $dq) use ($shiftStart, $shiftEnd) {
-                                        $dq->whereBetween('started_at', [$shiftStart, $shiftEnd])
-                                            ->orWhereBetween('created_at', [$shiftStart, $shiftEnd]);
-                                    });
-                                });
-                        })
-                        ->orWhere(function (Builder $completedSub) use ($shiftStart, $shiftEnd) {
-                            $completedSub->where('status', TripStatus::Completed->value)
-                                ->where(function (Builder $dateQ) use ($shiftStart, $shiftEnd) {
-                                    $dateQ->whereBetween('completed_at', [$shiftStart, $shiftEnd])
-                                        ->orWhereBetween('started_at', [$shiftStart, $shiftEnd]);
-                                });
-                        });
+                $q->where(function (Builder $bdscQ) {
+                    $bdscQ->where('is_bdsc', false)
+                        ->orWhereNotNull('driver_id');
                 })
+                    ->where(function (Builder $sub) use ($shiftStart, $shiftEnd, $runningValues, $isRentVehicle) {
+                        $sub->whereIn('status', $runningValues)
+                            ->orWhere(function (Builder $pendingSub) use ($shiftStart, $shiftEnd, $isRentVehicle) {
+                                $pendingSub->where('status', TripStatus::Pending->value)
+                                    ->when(! $isRentVehicle, function (Builder $dateQ) use ($shiftStart, $shiftEnd) {
+                                        $dateQ->where(function (Builder $dq) use ($shiftStart, $shiftEnd) {
+                                            $dq->whereBetween('started_at', [$shiftStart, $shiftEnd])
+                                                ->orWhereBetween('created_at', [$shiftStart, $shiftEnd]);
+                                        });
+                                    });
+                            })
+                            ->orWhere(function (Builder $completedSub) use ($shiftStart, $shiftEnd) {
+                                $completedSub->where('status', TripStatus::Completed->value)
+                                    ->where(function (Builder $dateQ) use ($shiftStart, $shiftEnd) {
+                                        $dateQ->whereBetween('completed_at', [$shiftStart, $shiftEnd])
+                                            ->orWhereBetween('started_at', [$shiftStart, $shiftEnd]);
+                                    });
+                            });
+                    })
                     ->with([
                         'driver',
                         'startLocation',
@@ -490,6 +661,10 @@ class VehicleDispatchBoard extends Page implements HasTable
 
         return Trip::query()
             ->where('vehicle_id', $vehicle->id)
+            ->where(function (Builder $bdscQ) {
+                $bdscQ->where('is_bdsc', false)
+                    ->orWhereNotNull('driver_id');
+            })
             ->where(function (Builder $q) use ($shiftStart, $shiftEnd, $runningValues, $isRentVehicle) {
                 $q->whereIn('status', $runningValues)
                     ->orWhere(function (Builder $pendingSub) use ($shiftStart, $shiftEnd, $isRentVehicle) {
@@ -744,6 +919,18 @@ class VehicleDispatchBoard extends Page implements HasTable
             return 'Tạm dừng (Sửa Km)';
         }
 
+        if ($activeTrip->is_bdsc) {
+            if ($activeTrip->status === TripStatus::DriverSwap) {
+                return 'Đảo lái BDSC';
+            }
+
+            if ($activeTrip->status === TripStatus::Completed) {
+                return 'Sẵn sàng';
+            }
+
+            return 'BDSC';
+        }
+
         // Đã giao xong nhưng tài xế chưa bấm Kết thúc: điều phối coi xe đã rảnh (chữ đỏ để nhắc kết thúc chuyến).
         if (self::isDeliveredAwaitingEnd($activeTrip)) {
             return 'Sẵn sàng';
@@ -771,6 +958,7 @@ class VehicleDispatchBoard extends Page implements HasTable
         return match ($label) {
             'Tạm dừng (Sửa Km)' => 0,
             'Đảo lái' => 1,
+            'Đảo lái BDSC' => 1,
             'Sẵn sàng' => 3,
             'Chờ chạy' => 4,
             'Đã bắt đầu' => 5,
@@ -778,6 +966,7 @@ class VehicleDispatchBoard extends Page implements HasTable
             'Đi giao hàng' => 7,
             'Đến giao hàng' => 8,
             'Đã giao' => 9,
+            'BDSC' => 10,
             'Chuyến không hàng' => 10,
             'Hoàn thành' => 11,
             'Bảo dưỡng' => 12,
@@ -853,6 +1042,15 @@ class VehicleDispatchBoard extends Page implements HasTable
             ? $trip->status
             : TripStatus::tryFrom((string) $trip->status);
 
+        if ($trip->is_bdsc) {
+            return match ($status) {
+                TripStatus::DriverSwap => 'bg-rose-600 text-white font-bold',
+                TripStatus::Completed => 'bg-green-700 text-white font-semibold',
+                TripStatus::Cancelled => 'bg-gray-400 text-white font-semibold',
+                default => 'bg-orange-500 text-white font-semibold',
+            };
+        }
+
         return match ($status) {
             TripStatus::Pending => 'bg-indigo-600 text-white font-semibold',
             TripStatus::Started => 'bg-sky-600 text-white font-semibold',
@@ -898,6 +1096,10 @@ class VehicleDispatchBoard extends Page implements HasTable
             return '—';
         }
 
+        if ($activeTrip->is_bdsc) {
+            return $activeTrip->maintenanceTypesText() ?: 'BDSC';
+        }
+
         $customers = $activeTrip->orders
             ->map(fn (Order $o): ?string => $o->customer?->code ?: $o->customer?->name)
             ->filter()
@@ -913,6 +1115,12 @@ class VehicleDispatchBoard extends Page implements HasTable
 
         if ($activeTrip === null) {
             return null;
+        }
+
+        if ($activeTrip->is_bdsc) {
+            $types = $activeTrip->maintenanceTypesText() ?: 'BDSC';
+
+            return filled($activeTrip->note) ? "{$types} — {$activeTrip->note}" : $types;
         }
 
         $names = $activeTrip->orders
@@ -1018,6 +1226,12 @@ class VehicleDispatchBoard extends Page implements HasTable
 
         if ($destinations->isNotEmpty()) {
             return $destinations->join(' → ');
+        }
+
+        if ($activeTrip->is_bdsc) {
+            return $activeTrip->endLocation?->name
+                ?? $activeTrip->endLocation?->code
+                ?? '—';
         }
 
         return $activeTrip->endLocation?->code
@@ -1625,11 +1839,15 @@ class VehicleDispatchBoard extends Page implements HasTable
      */
     public static function getShiftDriver(Vehicle $record): ?User
     {
+        $activeTrip = $record->active_trip;
+
+        if ($activeTrip?->is_bdsc && $activeTrip->driver !== null) {
+            return $activeTrip->driver;
+        }
+
         if ($record->status === VehicleStatus::Off || $record->status === VehicleStatus::Bdsc) {
             return null;
         }
-
-        $activeTrip = $record->active_trip;
 
         if ($activeTrip?->driver) {
             return $activeTrip->driver;
@@ -1949,13 +2167,14 @@ class VehicleDispatchBoard extends Page implements HasTable
             'duty' => 'Tổng hợp ca trực lái xe',
             'rent' => 'Kiểm soát xe thuê',
             'plan' => 'Kế hoạch đơn chưa gán lái, xe',
+            'bdsc_plan' => 'Kế hoạch BDSC',
             default => 'Kiểm soát tình trạng xe',
         };
     }
 
     public function switchTab(string $tab): void
     {
-        $this->activeTab = in_array($tab, ['vehicles', 'rent', 'duty', 'plan'], true) ? $tab : 'vehicles';
+        $this->activeTab = in_array($tab, ['vehicles', 'rent', 'duty', 'plan', 'bdsc_plan'], true) ? $tab : 'vehicles';
 
         if ($this->activeTab === 'rent') {
             $this->activeOwnerType = 'rent';

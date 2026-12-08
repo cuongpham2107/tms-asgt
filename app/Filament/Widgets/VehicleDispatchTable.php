@@ -145,8 +145,8 @@ class VehicleDispatchTable extends Widget
             'plateNumber' => (string) $vehicle->plate_number,
             'loadCapacity' => $vehicle->load_capacity ? round((float) $vehicle->load_capacity, 1).'T' : null,
             'ownerCategory' => VehicleDispatchBoard::getOwnerCategory($vehicle),
-            'orderType' => $orderType?->getLabel(),
-            'orderTypeColor' => $orderType?->getColor(),
+            'orderType' => $activeTrip?->is_bdsc ? 'BDSC' : $orderType?->getLabel(),
+            'orderTypeColor' => $activeTrip?->is_bdsc ? 'warning' : $orderType?->getColor(),
             'orderTypePriority' => VehicleDispatchBoard::getOrderTypeSortPriority($vehicle),
             'statusLabel' => VehicleDispatchBoard::getTripStatusLabel($vehicle),
             'statusPriority' => VehicleDispatchBoard::getTripStatusSortPriority($vehicle),
@@ -213,19 +213,23 @@ class VehicleDispatchTable extends Widget
                 ?? $firstOrder?->pickupLocation?->code
                 ?? $firstOrder?->pickup_address;
 
-            $deliveryCodes = $trip->endLocation?->code
-                ?? $trip->orders
-                    ->flatMap(fn (Order $order) => $order->orderedDeliveryPoints())
-                    ->map(fn ($dp) => $dp->location?->code ?? $dp->address)
-                    ->filter()
-                    ->unique()
-                    ->join(' → ');
+            $deliveryCodes = $trip->is_bdsc
+                ? ($trip->endLocation?->name ?? $trip->endLocation?->code)
+                : ($trip->endLocation?->code
+                    ?? $trip->orders
+                        ->flatMap(fn (Order $order) => $order->orderedDeliveryPoints())
+                        ->map(fn ($dp) => $dp->location?->code ?? $dp->address)
+                        ->filter()
+                        ->unique()
+                        ->join(' → '));
 
-            $plannedAt = $trip->orders
-                ->pluck('planned_loading_at')
-                ->filter()
-                ->sort()
-                ->first();
+            $plannedAt = $trip->is_bdsc
+                ? $trip->planned_at
+                : $trip->orders
+                    ->pluck('planned_loading_at')
+                    ->filter()
+                    ->sort()
+                    ->first();
 
             $isActive = in_array($trip->status, $runningStatuses, true);
             $isPending = $trip->status === TripStatus::Pending;
@@ -262,12 +266,14 @@ class VehicleDispatchTable extends Widget
                 'id' => $trip->id,
                 'tripCode' => (string) $trip->trip_code,
                 'isEmptyRun' => (bool) $trip->is_empty_run,
-                'orderType' => $orderType?->getLabel(),
-                'orderTypeColor' => $orderType?->getColor(),
+                'orderType' => $trip->is_bdsc ? 'BDSC' : $orderType?->getLabel(),
+                'orderTypeColor' => $trip->is_bdsc ? 'warning' : $orderType?->getColor(),
                 'isActive' => $isActive,
                 'isPending' => $isPending,
                 'isCompleted' => $isCompleted,
-                'statusLabel' => $trip->getStatusLabel(),
+                'statusLabel' => $trip->is_bdsc
+                    ? ($trip->status === TripStatus::DriverSwap ? 'Đảo lái BDSC' : ($isCompleted ? 'Hoàn thành' : 'BDSC'))
+                    : $trip->getStatusLabel(),
                 'statusColor' => (string) ($trip->status?->getColor() ?? ($isCompleted ? 'success' : ($isActive ? 'warning' : ($isPending ? 'info' : 'gray')))),
                 'driverName' => $driverName,
                 'startedAt' => $trip->started_at ? $trip->started_at->format('H:i d/m') : 'Chưa bắt đầu',

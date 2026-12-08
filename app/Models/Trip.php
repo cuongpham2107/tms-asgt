@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\CheckpointType;
+use App\Enums\MaintenanceType;
 use App\Enums\OrderStatus;
 use App\Enums\TripStatus;
 use App\Services\Trip\TripCompletionService;
@@ -83,6 +84,9 @@ class Trip extends Model
         'total_km_loaded',
         'total_km_empty',
         'is_empty_run',
+        'is_bdsc',
+        'maintenance_types',
+        'planned_at',
         'note',
         'start_location_id',
         'end_location_id',
@@ -102,6 +106,9 @@ class Trip extends Model
             'total_km_loaded' => 'decimal:1',
             'total_km_empty' => 'decimal:1',
             'is_empty_run' => 'boolean',
+            'is_bdsc' => 'boolean',
+            'maintenance_types' => 'array',
+            'planned_at' => 'datetime',
             'is_paused' => 'boolean',
             'status' => TripStatus::class,
         ];
@@ -249,6 +256,50 @@ class Trip extends Model
         return $this->status === TripStatus::Pending;
     }
 
+    public function isBdsc(): bool
+    {
+        return (bool) $this->is_bdsc;
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function maintenanceTypeLabels(): array
+    {
+        $types = $this->maintenance_types;
+
+        if (! is_array($types) || $types === []) {
+            return [];
+        }
+
+        $labels = [];
+        foreach ($types as $value) {
+            $enum = MaintenanceType::tryFrom((string) $value);
+            if ($enum !== null) {
+                $labels[] = $enum->getLabel();
+            }
+        }
+
+        return array_values(array_unique($labels));
+    }
+
+    public function maintenanceTypesText(): string
+    {
+        return implode(', ', $this->maintenanceTypeLabels());
+    }
+
+    /**
+     * Chuyến BDSC đã tạo kế hoạch (có xe, chưa gán lái).
+     *
+     * @param  Builder<Trip>  $query
+     */
+    public function scopeBdscPlan(Builder $query): void
+    {
+        $query->where('is_bdsc', true)
+            ->whereNull('driver_id')
+            ->where('status', TripStatus::Pending->value);
+    }
+
     public function isCompleted(): bool
     {
         return $this->status === TripStatus::Completed;
@@ -329,7 +380,10 @@ class Trip extends Model
             ->where('vehicle_id', $vehicleId)
             ->when($excludeTripId, fn ($q) => $q->where('id', '!=', $excludeTripId))
             ->where('status', TripStatus::DriverSwap)
-            ->whereHas('orders', fn ($orders) => $orders->whereNotIn('status', [OrderStatus::Completed->value, OrderStatus::Cancelled->value]))
+            ->where(function (Builder $q): void {
+                $q->where('is_bdsc', true)
+                    ->orWhereHas('orders', fn ($orders) => $orders->whereNotIn('status', [OrderStatus::Completed->value, OrderStatus::Cancelled->value]));
+            })
             ->first();
     }
 
