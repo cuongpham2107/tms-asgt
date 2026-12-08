@@ -77,7 +77,23 @@ class FeeTypeForm
                             ->label('Tự cộng cho mọi đơn của khách')
                             ->helperText('Bật cho phí luôn có (VD: bốc xếp theo thùng). Tắt thì kế toán chọn trong modal cước.')
                             ->visible($isAuto)
+                            ->live()
                             ->inline(false),
+                        Select::make('pickup_location_id')
+                            ->label('Chỉ tự cộng khi lấy hàng tại')
+                            ->relationship('pickupLocation', 'code')
+                            ->placeholder('Mọi điểm lấy')
+                            ->searchable()
+                            ->preload()
+                            ->visible(fn (Get $get): bool => $isAuto($get) && (bool) $get('auto_apply')),
+                        Select::make('destination_zone_id')
+                            ->label('Chỉ tự cộng khi trả hàng ở vùng')
+                            ->relationship('destinationZone', 'name')
+                            ->placeholder('Mọi vùng trả')
+                            ->helperText('Theo điểm trả đầu tiên. VD: CLC lấy AMKOR, trả NỘI BÀI.')
+                            ->searchable()
+                            ->preload()
+                            ->visible(fn (Get $get): bool => $isAuto($get) && (bool) $get('auto_apply')),
                         Textarea::make('description')
                             ->label('Diễn giải')
                             ->placeholder('VD: Đóng hoặc trả hàng tại nhà máy Fukang')

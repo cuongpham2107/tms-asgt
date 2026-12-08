@@ -19,6 +19,8 @@ class FeeType extends Model
 
     protected $fillable = [
         'customer_id',
+        'pickup_location_id',
+        'destination_zone_id',
         'code',
         'name',
         'calc_method',
@@ -47,6 +49,29 @@ class FeeType extends Model
     public function customer(): BelongsTo
     {
         return $this->belongsTo(Customer::class);
+    }
+
+    public function pickupLocation(): BelongsTo
+    {
+        return $this->belongsTo(Location::class, 'pickup_location_id');
+    }
+
+    public function destinationZone(): BelongsTo
+    {
+        return $this->belongsTo(BillingZone::class, 'destination_zone_id');
+    }
+
+    /**
+     * Điều kiện tuyến của phí tự cộng: bỏ trống = mọi đơn. Vùng trả lấy theo điểm trả đầu tiên, giống cách tra đơn giá.
+     */
+    public function matchesRoute(Order $order): bool
+    {
+        if ($this->pickup_location_id !== null && (int) $this->pickup_location_id !== (int) $order->pickup_location_id) {
+            return false;
+        }
+
+        return $this->destination_zone_id === null
+            || (int) $this->destination_zone_id === (int) $order->deliveryPoints->sortBy('sequence')->first()?->location?->billing_zone_id;
     }
 
     /**

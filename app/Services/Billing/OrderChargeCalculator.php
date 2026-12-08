@@ -97,7 +97,7 @@ class OrderChargeCalculator
     }
 
     /**
-     * Thêm các phí riêng của khách bật "Tự cộng cho mọi đơn" (VD: bốc xếp theo thùng).
+     * Thêm các phí riêng của khách bật "Tự cộng cho mọi đơn" (VD: bốc xếp theo thùng), khớp điều kiện tuyến nếu có.
      * Chỉ thay các dòng phí tự động; loại phí kế toán đã chọn/nhập tay thì giữ nguyên, không cộng thêm.
      */
     public function applyAutoFees(Order $order, OrderCharge $charge): void
@@ -113,6 +113,7 @@ class OrderChargeCalculator
             ->whereNotIn('id', $manualFeeTypeIds)
             ->orderBy('sort')
             ->get()
+            ->filter(fn (FeeType $feeType): bool => $feeType->matchesRoute($order))
             ->each(function (FeeType $feeType) use ($order, $charge): void {
                 $fee = $feeType->calculate($feeType->suggestedQuantity($order), $charge->base_price === null ? null : (float) $charge->base_price);
                 if ($fee !== null && $fee['amount'] > 0) {

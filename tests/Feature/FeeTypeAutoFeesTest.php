@@ -134,6 +134,18 @@ test('only fees marked "every order" are added automatically when the charge is 
         ->and((float) $charge->fresh()->other_fees_total)->toBe(873_750.0);
 });
 
+test('auto fee with route conditions is added only to orders on that route', function () {
+    ($this->rule)(['name' => 'Bốc xếp Fukang → Nội Bài', 'code' => 'loading_unloading', 'calc_method' => FeeCalcMethod::Fixed, 'amount' => 100_000, 'auto_apply' => true, 'pickup_location_id' => $this->fukang->id, 'destination_zone_id' => $this->nba->id]);
+
+    $onRoute = ($this->makeOrder)([$this->alsc]);
+    $otherDropZone = ($this->makeOrder)([$this->alse]);
+    $otherPickup = ($this->makeOrder)([$this->alsc], ['pickup_location_id' => $this->ups->id]);
+
+    expect(($this->autoFees)($onRoute))->toBe(['Bốc xếp Fukang → Nội Bài' => 100_000.0])
+        ->and(($this->autoFees)($otherDropZone))->toBe([])
+        ->and(($this->autoFees)($otherPickup))->toBe([]);
+});
+
 test('recalculating replaces auto fees but keeps a fee the accountant chose and does not double it', function () {
     $packages = ($this->rule)(['name' => 'Bốc xếp', 'code' => 'loading_unloading', 'calc_method' => FeeCalcMethod::PerPackage, 'amount' => 3_750, 'auto_apply' => true]);
     $pallets = ($this->rule)(['name' => 'Kéo hàng', 'code' => 'hauling', 'calc_method' => FeeCalcMethod::PerPallet, 'amount' => 30_000, 'auto_apply' => true]);
