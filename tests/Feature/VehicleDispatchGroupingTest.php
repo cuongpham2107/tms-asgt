@@ -148,3 +148,53 @@ test('có điểm đến nhưng địa chỉ không nhận diện được thì 
 
     expect(VehicleDispatchBoard::resolveVehicleLocationGroup(dispatchVehicle($vehicle)))->toBe('Province');
 });
+
+test('xe thuê đã hoàn thành vẫn gom theo điểm đến của chuyến thay vì rơi về đầu biển số 29', function () {
+    $pickupNB = dispatchLocation('ALSC', 'Nội Bài, Hà Nội', 'NBA');
+    $deliveryBN = dispatchLocation('SDV', 'Yên Phong, Bắc Ninh', 'BN');
+
+    $rentVehicle = Vehicle::factory()->create([
+        'plate_number' => '29H-RENT-BN',
+        'type' => VehicleOwnerType::Rent,
+        'is_active' => true,
+        'gps_address' => null,
+    ]);
+
+    $completedTrip = dispatchTrip($rentVehicle, TripStatus::Completed, [
+        'completed_at' => now()->subMinutes(30),
+    ]);
+    dispatchOrder($completedTrip, $pickupNB, $deliveryBN, 'ORD-RENT-DONE-BN');
+
+    $rowVehicle = dispatchVehicle($rentVehicle)->forTripRow($completedTrip->fresh(['orders.deliveryPoints.location.area', 'orders.pickupLocation.area', 'orders.area', 'endLocation.area', 'startLocation.area', 'checkpoints']));
+
+    expect(VehicleDispatchBoard::resolveVehicleLocationGroup($rowVehicle))->toBe('BN');
+});
+
+test('xe thuê chưa có điểm đến fallback theo điểm đi thay vì rơi về đầu biển số 29', function () {
+    $pickupBN = dispatchLocation('SDV', 'Yên Phong, Bắc Ninh', 'BN');
+
+    $rentVehicle = Vehicle::factory()->create([
+        'plate_number' => '29H-RENT-ORIGIN',
+        'type' => VehicleOwnerType::Rent,
+        'is_active' => true,
+        'gps_address' => null,
+    ]);
+
+    $pendingTrip = dispatchTrip($rentVehicle, TripStatus::Pending, ['started_at' => null]);
+    $area = Area::firstOrCreate(['code' => 'BN'], ['name' => 'Bắc Ninh']);
+    $customer = Customer::firstOrCreate(['code' => 'TST-CUS'], ['name' => 'Khách test']);
+    Order::create([
+        'order_code' => 'ORD-RENT-ORIGIN-BN',
+        'area_id' => $area->id,
+        'customer_id' => $customer->id,
+        'created_by' => User::factory()->create()->id,
+        'trip_id' => $pendingTrip->id,
+        'pickup_location_id' => $pickupBN->id,
+        'pickup_address' => $pickupBN->address,
+        'status' => OrderStatus::Sent,
+    ]);
+
+    $rowVehicle = dispatchVehicle($rentVehicle)->forTripRow($pendingTrip->fresh(['orders.deliveryPoints.location.area', 'orders.pickupLocation.area', 'orders.area', 'endLocation.area', 'startLocation.area', 'checkpoints']));
+
+    expect(VehicleDispatchBoard::resolveVehicleLocationGroup($rowVehicle))->toBe('BN');
+});

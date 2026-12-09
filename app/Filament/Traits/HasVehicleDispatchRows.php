@@ -68,10 +68,11 @@ trait HasVehicleDispatchRows
                     }))->with([
                         'checkpoints',
                         'driver.driverShifts' => fn ($dq) => $dq->whereNull('end_time'),
-                        'startLocation',
+                        'startLocation.area',
                         'endLocation.area',
+                        'orders.area',
                         'orders.customer',
-                        'orders.pickupLocation',
+                        'orders.pickupLocation.area',
                         'orders.deliveryPoints.location.area',
                         'latestPendingKmReport',
                     ]);
@@ -150,6 +151,7 @@ trait HasVehicleDispatchRows
             $sortMeta = [];
             foreach ($group['vehicles'] as $v) {
                 $sortMeta[spl_object_id($v)] = [
+                    'completed' => $v->active_trip?->status === TripStatus::Completed ? 1 : 0,
                     'order' => $needOrderPriority ? VehicleDispatchBoard::getOrderTypeSortPriority($v) : 0,
                     'status' => $this->sortBy !== 'plate_number' ? VehicleDispatchBoard::getTripStatusSortPriority($v) : 0,
                 ];
@@ -173,7 +175,15 @@ trait HasVehicleDispatchRows
                                 : ($orderPrioA <=> $orderPrioB);
                         }
                     } elseif ($isRent) {
-                        // Mặc định trên sheet Xe thuê: ưu tiên sắp xếp theo Loại đơn từ HHHK đến Hàng ngoài
+                        // Mặc định trên sheet Xe thuê: đẩy các chuyến Hoàn thành xuống cuối nhóm,
+                        // trong từng cụm (đang chạy/chờ chạy và hoàn thành) ưu tiên HHHK trước Hàng ngoài.
+                        $doneA = $sortMeta[spl_object_id($a)]['completed'];
+                        $doneB = $sortMeta[spl_object_id($b)]['completed'];
+
+                        if ($doneA !== $doneB) {
+                            return $doneA <=> $doneB;
+                        }
+
                         $orderPrioA = $sortMeta[spl_object_id($a)]['order'];
                         $orderPrioB = $sortMeta[spl_object_id($b)]['order'];
 

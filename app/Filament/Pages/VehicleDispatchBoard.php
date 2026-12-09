@@ -1979,12 +1979,27 @@ class VehicleDispatchBoard extends Page implements HasTable
 
     public static function resolveVehicleLocationGroup(Vehicle $vehicle): string
     {
-        // Dùng đúng chuyến đang hiển thị trên dòng (active_trip) để nhóm và dòng
-        // luôn nhất quán. Chuyến đã kết thúc/đã huỷ thì không dùng điểm đến nữa.
+        // Dùng đúng chuyến đang hiển thị trên dòng (active_trip) để nhóm và dòng luôn nhất quán.
         $activeTrip = $vehicle->active_trip;
 
-        // Ưu tiên 1: điểm đến của các đơn trong chuyến đang chạy.
-        if (
+        // Xe thuê ngoài: mỗi dòng đại diện cho 1 chuyến (không có GPS/tài xế nội bộ),
+        // nên luôn gom theo điểm đến của chính chuyến đó kể cả khi đã Hoàn thành;
+        // nếu chuyến chưa có điểm đến thì fallback theo điểm đi / khu vực đơn trước khi xét biển số.
+        if ($vehicle->isRent()) {
+            if ($activeTrip !== null && $activeTrip->status !== TripStatus::Cancelled) {
+                $destStation = self::resolveStationFromTripDestination($activeTrip);
+                if ($destStation !== null) {
+                    return $destStation;
+                }
+
+                $originStation = self::resolveStationFromTripOriginOrArea($activeTrip);
+                if ($originStation !== null) {
+                    return $originStation;
+                }
+            }
+        } elseif (
+            // Xe công ty — Ưu tiên 1: điểm đến của các đơn trong chuyến đang chạy
+            // (chuyến đã kết thúc/đã huỷ thì không dùng điểm đến nữa để rơi sang GPS/điểm trực).
             $activeTrip !== null
             && $activeTrip->status !== TripStatus::Cancelled
             && $activeTrip->status !== TripStatus::Completed
@@ -2049,6 +2064,47 @@ class VehicleDispatchBoard extends Page implements HasTable
         }
 
         // 3. Không có điểm đến -> trả null để nơi gọi fallback sang GPS.
+        return null;
+    }
+
+    /**
+     * Fallback khu vực từ điểm lấy hàng (pickupLocation / startLocation) hoặc khu vực đơn hàng (orders.area)
+     * khi chuyến xe thuê chưa nhập điểm đến.
+     */
+    public static function resolveStationFromTripOriginOrArea(Trip $trip): ?string
+    {
+        $orders = $trip->orders
+            ->sortBy(fn (Order $order): int => $order->planned_loading_at?->getTimestamp() ?? PHP_INT_MAX)
+            ->values();
+
+        foreach ($orders as $order) {
+            $station = self::mapLocationOrAddressToStation($order->pickupLocation, $order->pickup_address);
+            if ($station !== null) {
+                return $station;
+            }
+        }
+
+        if ($trip->startLocation) {
+            $station = self::mapLocationOrAddressToStation($trip->startLocation, $trip->startLocation->address);
+            if ($station !== null) {
+                return $station;
+            }
+        }
+
+        foreach ($orders as $order) {
+            $areaCode = strtoupper((string) ($order->area?->code ?? ''));
+            $station = match ($areaCode) {
+                'NBA', 'NB' => 'NB',
+                'BN' => 'BN',
+                'TN', 'NBO' => 'TN',
+                'PROVINCE' => 'Province',
+                default => null,
+            };
+            if ($station !== null) {
+                return $station;
+            }
+        }
+
         return null;
     }
 
