@@ -365,6 +365,11 @@ class BillingStatementTemplates
      */
     private static function make(string $customerCode, string $label, string $title, array $columns, string $customerLabel = 'Tên khách hàng', string $layout = 'per_drop', ?array $rateTypes = null): array
     {
+        $hasOrderCode = collect($columns)->contains(fn (array $col): bool => ($col[0] ?? null) === 'order_code');
+        if (! $hasOrderCode) {
+            $columns[] = ['order_code', 'Mã đơn hàng', null];
+        }
+
         return [
             'customer_code' => $customerCode,
             'label' => $label,

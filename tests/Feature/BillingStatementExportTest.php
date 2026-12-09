@@ -145,7 +145,9 @@ test('billing statement follows the customer template and writes the stored char
         ->and($sheet->getCell('W13')->getValue())->toBe(1_512_000.0)
         ->and($sheet->getCell('Y13')->getValue())->toBe(1_632_960.0)
         ->and($sheet->getCell('Z13')->getValue())->toContain('phố cổ')
-        ->and($sheet->getCell('AA13')->getValue())->toBeNull()
+        ->and($sheet->getCell('AA11')->getValue())->toBe('Mã đơn hàng')
+        ->and($sheet->getCell('AA13')->getValue())->toBe($this->order->order_code)
+        ->and($sheet->getCell('AB13')->getValue())->toBeNull()
         ->and($sheet->getStyle('A11')->getFill()->getStartColor()->getARGB())->toBe('FF92D050')
         ->and($sheet->getRowDimension(5)->getRowHeight())->toBe(30.0)
         ->and($sheet->getFreezePane())->toBe('G13')
@@ -440,5 +442,10 @@ test('clc billing statement splits multi-point order into one row per delivery p
         ->and(round((float) $sheet->getCell('N15')->getValue() * 1440))->toBe(9.0)
         ->and($sheet->getCell('R13')->getValue())->toBe(1_000_000.0)
         ->and($sheet->getCell('R14')->getValue())->toBeNull()
-        ->and($sheet->getCell('R15')->getValue())->toBeNull();
+        ->and($sheet->getCell('R15')->getValue())->toBeNull()
+        ->and($sheet->getCell('AC11')->getValue())->toBe('Thuê xe ngoài')
+        ->and($sheet->getCell('AD11')->getValue())->toBe('Mã đơn hàng')
+        ->and($sheet->getCell('AD13')->getValue())->toBe($this->order->order_code)
+        ->and($sheet->getCell('AD14')->getValue())->toBe($this->order->order_code)
+        ->and($sheet->getCell('AD15')->getValue())->toBe($this->order->order_code);
 });

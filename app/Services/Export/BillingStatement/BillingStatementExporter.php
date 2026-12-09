@@ -197,6 +197,7 @@ class BillingStatementExporter
 
         return [
             'stt' => $stt,
+            'order_code' => $order->order_code,
             'date' => $this->carbon($row['date'] ?? null),
             'plate' => $row['plate_number'] ?? $order->trip?->vehicle?->plate_number,
             'pickup' => $this->address($order->pickupLocation, $order->pickup_address),
@@ -284,6 +285,7 @@ class BillingStatementExporter
 
             $pointValues = [
                 'stt' => $values['stt'],
+                'order_code' => $values['order_code'] ?? $order->order_code,
                 'date' => $values['date'],
                 'drop' => $this->address($point->location, $point->address),
                 'drop_name' => $point->location?->name,
@@ -569,6 +571,7 @@ class BillingStatementExporter
             $key === 'note' => 38,
             in_array($key, ['drop_old_address', 'drop_zone'], true) => 24,
             in_array($key, ['date', 'unload_date', 'plate'], true) => 12,
+            $key === 'order_code' => 14,
             $this->isMoney($key) => 14,
             default => 10,
         };
