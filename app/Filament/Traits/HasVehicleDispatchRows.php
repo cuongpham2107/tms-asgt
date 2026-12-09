@@ -140,7 +140,7 @@ trait HasVehicleDispatchRows
             $grouped[$code]['vehicles']->push($vehicle);
         }
 
-        $needOrderPriority = $this->sortBy === 'order_type' || ($isRent && $this->sortBy !== 'plate_number');
+        $needOrderPriority = $this->sortBy === 'order_type';
 
         foreach ($grouped as $code => &$group) {
             if ($group['vehicles']->isEmpty()) {
@@ -150,8 +150,14 @@ trait HasVehicleDispatchRows
             // Tính trước khoá sắp xếp O(N) thay vì gọi helper lặp lại O(N log N) trong hàm so sánh.
             $sortMeta = [];
             foreach ($group['vehicles'] as $v) {
+                $plannedTs = $isRent ? VehicleDispatchBoard::getPlannedLoadingTimestamp($v) : null;
+                $fallbackTs = $isRent
+                    ? ($v->active_trip?->started_at?->getTimestamp() ?? $v->active_trip?->created_at?->getTimestamp() ?? PHP_INT_MAX)
+                    : 0;
+
                 $sortMeta[spl_object_id($v)] = [
-                    'completed' => $v->active_trip?->status === TripStatus::Completed ? 1 : 0,
+                    'plannedTs' => $plannedTs ?? PHP_INT_MAX,
+                    'fallbackTs' => $fallbackTs,
                     'order' => $needOrderPriority ? VehicleDispatchBoard::getOrderTypeSortPriority($v) : 0,
                     'status' => $this->sortBy !== 'plate_number' ? VehicleDispatchBoard::getTripStatusSortPriority($v) : 0,
                 ];
@@ -175,21 +181,24 @@ trait HasVehicleDispatchRows
                                 : ($orderPrioA <=> $orderPrioB);
                         }
                     } elseif ($isRent) {
-                        // Mặc định trên sheet Xe thuê: đẩy các chuyến Hoàn thành xuống cuối nhóm,
-                        // trong từng cụm (đang chạy/chờ chạy và hoàn thành) ưu tiên HHHK trước Hàng ngoài.
-                        $doneA = $sortMeta[spl_object_id($a)]['completed'];
-                        $doneB = $sortMeta[spl_object_id($b)]['completed'];
+                        // Mặc định trên sheet Xe thuê: cố định thứ tự tăng dần theo "Thời gian dự kiến đóng"
+                        // (sớm ở trên, muộn ở dưới) để dòng không bị nhảy vị trí mỗi khi đổi trạng thái.
+                        $plannedA = $sortMeta[spl_object_id($a)]['plannedTs'];
+                        $plannedB = $sortMeta[spl_object_id($b)]['plannedTs'];
 
-                        if ($doneA !== $doneB) {
-                            return $doneA <=> $doneB;
+                        if ($plannedA !== $plannedB) {
+                            return $plannedA <=> $plannedB;
                         }
 
-                        $orderPrioA = $sortMeta[spl_object_id($a)]['order'];
-                        $orderPrioB = $sortMeta[spl_object_id($b)]['order'];
+                        $fallbackA = $sortMeta[spl_object_id($a)]['fallbackTs'];
+                        $fallbackB = $sortMeta[spl_object_id($b)]['fallbackTs'];
 
-                        if ($orderPrioA !== $orderPrioB) {
-                            return $orderPrioA <=> $orderPrioB;
+                        if ($fallbackA !== $fallbackB) {
+                            return $fallbackA <=> $fallbackB;
                         }
+
+                        return ($a->active_trip?->id <=> $b->active_trip?->id)
+                            ?: strnatcasecmp($a->plate_number, $b->plate_number);
                     }
 
                     // Tiếp theo: gom theo nhóm trạng thái, cùng trạng thái thì theo BSX

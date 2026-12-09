@@ -2332,3 +2332,43 @@ test('handover note typed on the rented sheet is saved to the trip', function ()
     expect($trip->fresh()->note)->toBe('Bàn giao cho ca chiều')
         ->and(dispatchWidgetRowFor('29H-RENT-NOTE', ['activeOwnerType' => 'rent'])['note'])->toBe('Bàn giao cho ca chiều');
 });
+
+test('rented sheet sorts rows ascending by planned_loading_at regardless of trip status', function () {
+    $customer = Customer::create(['code' => 'CUST-SORT', 'name' => 'Khách Sort']);
+    $area = Area::create(['code' => 'BN', 'name' => 'Bắc Ninh', 'is_active' => true]);
+    $pickup = Location::create(['code' => 'NCTS', 'name' => 'NCTS', 'loc_type' => 'pickup', 'is_active' => true]);
+    $delivery = Location::create(['code' => 'SDV', 'name' => 'SDV', 'area_id' => $area->id, 'loc_type' => 'delivery', 'is_active' => true]);
+    $creator = User::factory()->create();
+
+    $makeRentTrip = function (string $plate, TripStatus $status, string $plannedAt) use ($customer, $area, $pickup, $delivery, $creator): Trip {
+        $v = Vehicle::factory()->create(['plate_number' => $plate, 'type' => VehicleOwnerType::Rent, 'is_active' => true]);
+        $t = Trip::factory()->create([
+            'vehicle_id' => $v->id,
+            'status' => $status,
+            'completed_at' => $status === TripStatus::Completed ? now() : null,
+        ]);
+        $o = Order::create([
+            'order_code' => 'ORD-'.$plate,
+            'trip_id' => $t->id,
+            'customer_id' => $customer->id,
+            'area_id' => $area->id,
+            'pickup_location_id' => $pickup->id,
+            'type' => OrderType::Hhhk,
+            'status' => OrderStatus::Sent,
+            'planned_loading_at' => Carbon::parse($plannedAt),
+            'created_by' => $creator->id,
+        ]);
+        OrderDeliveryPoint::create(['order_id' => $o->id, 'location_id' => $delivery->id, 'sequence' => 1]);
+
+        return $t;
+    };
+
+    $makeRentTrip('29H-LATE', TripStatus::Delivering, '2026-12-09 13:16:00');
+    $makeRentTrip('29H-EARLY', TripStatus::Completed, '2026-12-09 05:30:00');
+    $makeRentTrip('29H-MID', TripStatus::Pending, '2026-12-09 10:59:00');
+
+    $bnRows = collect(dispatchWidgetConfiguration(['activeOwnerType' => 'rent'])['groups'])
+        ->firstWhere('code', 'BN')['rows'] ?? [];
+
+    expect(array_column($bnRows, 'plateNumber'))->toBe(['29H-EARLY', '29H-MID', '29H-LATE']);
+});
