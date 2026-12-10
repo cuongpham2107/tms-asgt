@@ -10,14 +10,32 @@
     @endphp
 
     <div class="flex flex-wrap items-center gap-3">
-        <label class="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300">
-            Tháng
-            <input
-                type="month"
-                wire:model.live="month"
-                class="rounded-lg border-gray-300 text-sm shadow-sm dark:border-gray-600 dark:bg-gray-800"
+        @php
+            [$selectedYear, $selectedMonth] = array_map('intval', explode('-', $month));
+            $selectClass = 'rounded-lg border-gray-300 py-1.5 text-sm shadow-sm dark:border-gray-600 dark:bg-gray-800';
+        @endphp
+        <div class="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300">
+            <label for="timesheet-month">Tháng</label>
+            <select
+                id="timesheet-month"
+                wire:change="selectPeriod($event.target.value, {{ $selectedYear }})"
+                class="{{ $selectClass }}"
             >
-        </label>
+                @foreach (range(1, 12) as $m)
+                    <option value="{{ $m }}" @selected($m === $selectedMonth)>Tháng {{ $m }}</option>
+                @endforeach
+            </select>
+            <label for="timesheet-year">Năm</label>
+            <select
+                id="timesheet-year"
+                wire:change="selectPeriod({{ $selectedMonth }}, $event.target.value)"
+                class="{{ $selectClass }}"
+            >
+                @foreach ($this->yearOptions() as $y)
+                    <option value="{{ $y }}" @selected($y === $selectedYear)>{{ $y }}</option>
+                @endforeach
+            </select>
+        </div>
 
         <div class="flex items-center gap-2">
             @foreach (['all' => 'Tất cả'] + collect(\App\Enums\OnDutyLocation::cases())->mapWithKeys(fn ($s) => [$s->value => $s->getLabel()])->all() as $value => $label)

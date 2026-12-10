@@ -46,9 +46,19 @@ class DriverTimesheetReport extends Page
         $this->month = self::normalizeMonth($this->month);
     }
 
-    public function updatedMonth(): void
+    public function selectPeriod(int $monthNumber, int $year): void
     {
-        $this->month = self::normalizeMonth($this->month);
+        $this->month = self::normalizeMonth(sprintf('%04d-%02d', $year, $monthNumber));
+    }
+
+    /**
+     * @return list<int>
+     */
+    public function yearOptions(): array
+    {
+        $selectedYear = (int) substr($this->month, 0, 4);
+
+        return range(min($selectedYear, now()->year - 2), max($selectedYear, now()->year + 1));
     }
 
     public function filterStation(string $value): void

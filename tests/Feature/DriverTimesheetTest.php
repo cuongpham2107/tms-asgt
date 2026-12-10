@@ -139,3 +139,13 @@ test('the timesheet page downloads the excel file for the selected month', funct
         ->call('exportExcel')
         ->assertFileDownloaded('bang-cong-lai-xe-2026-10.xlsx');
 });
+
+test('picking month and year switches the timesheet period', function () {
+    $this->actingAs(User::factory()->create());
+
+    Livewire::test(DriverTimesheetReport::class, ['month' => '2026-10'])
+        ->call('selectPeriod', 3, 2025)
+        ->assertSet('month', '2025-03')
+        ->call('selectPeriod', 13, 2025)
+        ->assertSet('month', now()->format('Y-m'));
+});
