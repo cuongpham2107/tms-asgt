@@ -97,36 +97,54 @@ class OrderChargeCalculator
     }
 
     /**
-     * Thêm các phí riêng của khách bật "Tự cộng cho mọi đơn" (VD: bốc xếp theo thùng), khớp điều kiện tuyến nếu có.
+     * Thêm các phí bật "Tự cộng mặc định" (ưu tiên phí riêng của khách, sau đó đến phí dùng chung),
+     * khớp điều kiện tuyến / địa điểm nếu có.
      * Chỉ thay các dòng phí tự động; mã phí kế toán đã chọn/nhập tay thì giữ nguyên, không cộng thêm.
      */
     public function applyAutoFees(Order $order, OrderCharge $charge): void
     {
         $charge->fees()->where('is_auto', true)->delete();
         // Cùng mã = cùng loại phí (VD: "Chi phí bốc xếp" dùng chung nhập tay và bốc xếp riêng của khách), không cộng trùng.
-        $manualFeeCodes = FeeType::query()->whereIn('id', $charge->fees()->select('fee_type_id'))->pluck('code')->all();
+        $appliedCodes = FeeType::query()->whereIn('id', $charge->fees()->select('fee_type_id'))->pluck('code')->all();
 
-        FeeType::query()
-            ->where('customer_id', $charge->customer_id)
+        $order->loadMissing('deliveryPoints.location');
+
+        $candidates = FeeType::query()
+            ->where(function ($query) use ($charge): void {
+                $query->whereNull('customer_id');
+                if ($charge->customer_id !== null) {
+                    $query->orWhere('customer_id', $charge->customer_id);
+                }
+            })
             ->where('is_active', true)
             ->where('auto_apply', true)
             ->where('calc_method', '!=', FeeCalcMethod::Manual)
-            ->whereNotIn('code', $manualFeeCodes)
+            ->when($appliedCodes !== [], fn ($q) => $q->whereNotIn('code', $appliedCodes))
+            ->orderByRaw('CASE WHEN customer_id IS NOT NULL THEN 0 ELSE 1 END')
             ->orderBy('sort')
-            ->get()
-            ->filter(fn (FeeType $feeType): bool => $feeType->matchesRoute($order))
-            ->each(function (FeeType $feeType) use ($order, $charge): void {
-                $fee = $feeType->calculate($feeType->suggestedQuantity($order), $charge->base_price === null ? null : (float) $charge->base_price);
-                if ($fee !== null && $fee['amount'] > 0) {
-                    $charge->fees()->create([
-                        'fee_type_id' => $feeType->id,
-                        'amount' => $fee['amount'],
-                        'quantity' => $fee['quantity'],
-                        'note' => $fee['note'] ?: null,
-                        'is_auto' => true,
-                    ]);
-                }
-            });
+            ->get();
+
+        foreach ($candidates as $feeType) {
+            if (in_array($feeType->code, $appliedCodes, true)) {
+                continue;
+            }
+
+            if (! $feeType->matchesRoute($order)) {
+                continue;
+            }
+
+            $fee = $feeType->calculate($feeType->suggestedQuantity($order), $charge->base_price === null ? null : (float) $charge->base_price);
+            if ($fee !== null && $fee['amount'] > 0) {
+                $charge->fees()->create([
+                    'fee_type_id' => $feeType->id,
+                    'amount' => $fee['amount'],
+                    'quantity' => $fee['quantity'],
+                    'note' => $fee['note'] ?: null,
+                    'is_auto' => true,
+                ]);
+                $appliedCodes[] = $feeType->code;
+            }
+        }
 
         $charge->unsetRelation('fees');
     }

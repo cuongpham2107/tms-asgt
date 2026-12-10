@@ -21,6 +21,8 @@ class FeeType extends Model
         'customer_id',
         'pickup_location_id',
         'destination_zone_id',
+        'match_location_ids',
+        'location_match_mode',
         'code',
         'name',
         'calc_method',
@@ -33,6 +35,7 @@ class FeeType extends Model
 
     protected $attributes = [
         'calc_method' => 'manual',
+        'location_match_mode' => 'any',
     ];
 
     protected function casts(): array
@@ -43,6 +46,7 @@ class FeeType extends Model
             'calc_method' => FeeCalcMethod::class,
             'amount' => 'decimal:2',
             'auto_apply' => 'boolean',
+            'match_location_ids' => 'array',
         ];
     }
 
@@ -62,7 +66,9 @@ class FeeType extends Model
     }
 
     /**
-     * Điều kiện tuyến của phí tự cộng: bỏ trống = mọi đơn. Vùng trả lấy theo điểm trả đầu tiên, giống cách tra đơn giá.
+     * Điều kiện tuyến / địa điểm của phí tự cộng: bỏ trống = mọi đơn.
+     * - `pickup_location_id` / `destination_zone_id`: lọc theo điểm đóng và vùng trả đầu tiên.
+     * - `match_location_ids` + `location_match_mode`: lọc theo danh sách địa điểm (đóng hoặc trả / chỉ đóng / chỉ trả).
      */
     public function matchesRoute(Order $order): bool
     {
@@ -70,8 +76,38 @@ class FeeType extends Model
             return false;
         }
 
-        return $this->destination_zone_id === null
-            || (int) $this->destination_zone_id === (int) $order->deliveryPoints->sortBy('sequence')->first()?->location?->billing_zone_id;
+        if ($this->destination_zone_id !== null) {
+            $order->loadMissing('deliveryPoints.location');
+            if ((int) $this->destination_zone_id !== (int) $order->deliveryPoints->sortBy('sequence')->first()?->location?->billing_zone_id) {
+                return false;
+            }
+        }
+
+        $locationIds = array_values(array_filter(
+            array_map('intval', is_array($this->match_location_ids) ? $this->match_location_ids : []),
+            fn (int $id): bool => $id > 0,
+        ));
+
+        if ($locationIds !== []) {
+            $order->loadMissing('deliveryPoints');
+
+            $matchesPickup = $order->pickup_location_id !== null
+                && in_array((int) $order->pickup_location_id, $locationIds, true);
+            $matchesDelivery = $order->deliveryPoints->contains(
+                fn (OrderDeliveryPoint $dp): bool => $dp->location_id !== null
+                    && in_array((int) $dp->location_id, $locationIds, true),
+            );
+
+            $mode = $this->location_match_mode ?: 'any';
+
+            return match ($mode) {
+                'pickup' => $matchesPickup,
+                'delivery' => $matchesDelivery,
+                default => $matchesPickup || $matchesDelivery,
+            };
+        }
+
+        return true;
     }
 
     /**

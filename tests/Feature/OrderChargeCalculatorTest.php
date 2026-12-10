@@ -2,6 +2,7 @@
 
 use App\Enums\CargoType;
 use App\Enums\CheckpointType;
+use App\Enums\FeeCalcMethod;
 use App\Enums\FreightPricingMethod;
 use App\Enums\OrderStatus;
 use App\Enums\OrderType;
@@ -12,6 +13,7 @@ use App\Enums\VehicleType;
 use App\Models\Area;
 use App\Models\BillingZone;
 use App\Models\Customer;
+use App\Models\FeeType;
 use App\Models\FreightRate;
 use App\Models\Location;
 use App\Models\Order;
@@ -745,4 +747,49 @@ test('adding a freight price later prices unlocked charges that had no price', f
     $this->rate->update(['prices' => ['1.25' => 750_000, '5' => 1_275_000, '8' => 1_600_000]]);
 
     expect((float) $charge->fresh()->base_price)->toBe(1_600_000.0);
+});
+
+test('global auto-apply fee with match_location_ids applies to pickup or delivery at Fukang across all customers without duplicating manual fees', function () {
+    $fukang = Location::create(['code' => 'FUKANG', 'name' => 'Fukang Technology', 'loc_type' => 'delivery', 'is_active' => true]);
+    $otherLoc = Location::create(['code' => 'OTHER-LOC', 'name' => 'Other Warehouse', 'loc_type' => 'delivery', 'is_active' => true]);
+    $otherCustomer = Customer::create(['code' => 'ASGS', 'name' => 'ASGS', 'is_active' => true]);
+
+    $dunnageFee = FeeType::create([
+        'customer_id' => null,
+        'code' => 'dunnage',
+        'name' => 'Chi phí thuê chèn (Fukang)',
+        'calc_method' => FeeCalcMethod::Fixed,
+        'amount' => 80_000,
+        'auto_apply' => true,
+        'match_location_ids' => [$fukang->id],
+        'location_match_mode' => 'any',
+        'sort' => 102,
+        'is_active' => true,
+    ]);
+
+    $calculator = app(OrderChargeCalculator::class);
+
+    // 1. Đơn trả hàng tại Fukang (khách bất kỳ) -> tự cộng 80k
+    $deliverToFukang = ($this->makeOrder)(['customer_id' => $otherCustomer->id]);
+    $deliverToFukang->deliveryPoints()->first()->update(['location_id' => $fukang->id]);
+    $chargeDeliver = $calculator->calculate($deliverToFukang->fresh());
+    expect((float) $chargeDeliver->other_fees_total)->toBe(80_000.0)
+        ->and($chargeDeliver->fees()->where('fee_type_id', $dunnageFee->id)->where('is_auto', true)->exists())->toBeTrue();
+
+    // 2. Đơn đóng hàng tại Fukang -> tự cộng 80k
+    $pickupAtFukang = ($this->makeOrder)(['pickup_location_id' => $fukang->id]);
+    $pickupAtFukang->deliveryPoints()->first()->update(['location_id' => $otherLoc->id]);
+    $chargePickup = $calculator->calculate($pickupAtFukang->fresh());
+    expect((float) $chargePickup->other_fees_total)->toBe(80_000.0);
+
+    // 3. Đơn không đi/về Fukang -> không cộng
+    $unrelated = ($this->makeOrder)();
+    $unrelated->deliveryPoints()->first()->update(['location_id' => $otherLoc->id]);
+    $chargeUnrelated = $calculator->calculate($unrelated->fresh());
+    expect((float) $chargeUnrelated->other_fees_total)->toBe(0.0);
+
+    // 4. Chế độ 'delivery' chỉ áp dụng khi hạ hàng, không áp dụng khi đóng hàng
+    $dunnageFee->update(['location_match_mode' => 'delivery']);
+    expect($dunnageFee->fresh()->matchesRoute($deliverToFukang->fresh()))->toBeTrue()
+        ->and($dunnageFee->fresh()->matchesRoute($pickupAtFukang->fresh()))->toBeFalse();
 });
