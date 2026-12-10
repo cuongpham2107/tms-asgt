@@ -234,6 +234,7 @@ class RolePermissionMatrixSeeder extends Seeder
                 'View:VehicleDispatchTable',
                 'View:DriverMonthlyKmReport',
                 'View:DriverMonthlyKmTable',
+                'View:DriverTimesheetReport',
                 'View:VehicleKmOverChartWidget',
                 'View:DriverDutyReport',
                 'View:DriverDutySummaryWidget',
