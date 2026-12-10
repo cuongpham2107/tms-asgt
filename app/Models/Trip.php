@@ -300,6 +300,17 @@ class Trip extends Model
             ->where('status', TripStatus::Pending->value);
     }
 
+    /**
+     * Chuyến đang chạy chặn bắt đầu chuyến có hàng: chuyến có hàng và chuyến BDSC (xe đang đi xưởng).
+     * Chuyến chạy rỗng thường không chặn.
+     *
+     * @param  Builder<Trip>  $query
+     */
+    public function scopeBlocksCargoStart(Builder $query): void
+    {
+        $query->where(fn (Builder $q) => $q->where('is_empty_run', false)->orWhere('is_bdsc', true));
+    }
+
     public function isCompleted(): bool
     {
         return $this->status === TripStatus::Completed;

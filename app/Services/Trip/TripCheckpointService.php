@@ -175,7 +175,7 @@ class TripCheckpointService
             ));
 
         if (! $trip->is_empty_run) {
-            $activeTripQuery->where('is_empty_run', false);
+            $activeTripQuery->blocksCargoStart();
         }
 
         $activeTrip = $activeTripQuery->first();
@@ -220,7 +220,7 @@ class TripCheckpointService
             ));
 
         if (! $trip->is_empty_run) {
-            $activeTripQuery->where('is_empty_run', false);
+            $activeTripQuery->blocksCargoStart();
         }
 
         $activeTrip = $activeTripQuery->with(['vehicle', 'driver'])->first();

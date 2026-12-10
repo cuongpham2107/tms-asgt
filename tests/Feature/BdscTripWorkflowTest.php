@@ -252,3 +252,40 @@ test('multi-day workshop handover shows Đảo lái BDSC, frees driver A, and sp
         ->and($kmB['total_km_empty'])->toBe(25.0)
         ->and($kmB['total_km_loaded'])->toBe(0.0);
 });
+
+test('cargo trip cannot start on a vehicle while its bdsc trip is running', function (string $cargoDriver) {
+    $bdscTrip = CreateBdscTripAction::createBdscTrip([
+        'maintenance_types' => [MaintenanceType::Repair->value],
+        'start_location_id' => $this->startLoc->id,
+        'end_location_id' => $this->workshop->id,
+        'planned_at' => now(),
+        'vehicle_id' => $this->vehicle->id,
+        'driver_id' => $this->driverA->id,
+    ], $this->admin->id);
+
+    $this->actingAs($this->driverA, 'sanctum')
+        ->postJson("/api/driver/trips/{$bdscTrip->id}/checkpoints", [
+            'checkpoint_type' => CheckpointType::Started->value,
+            'km_reading' => 10000,
+        ])
+        ->assertOk();
+
+    $driver = $this->{$cargoDriver};
+    $cargoTrip = Trip::create([
+        'trip_code' => Trip::generateTripCode(),
+        'vehicle_id' => $this->vehicle->id,
+        'driver_id' => $driver->id,
+        'status' => TripStatus::Pending,
+        'is_empty_run' => false,
+    ]);
+
+    $this->actingAs($driver, 'sanctum')
+        ->postJson("/api/driver/trips/{$cargoTrip->id}/checkpoints", [
+            'checkpoint_type' => CheckpointType::Started->value,
+            'km_reading' => 10002,
+        ])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('checkpoint_type');
+
+    expect($cargoTrip->fresh()->status)->toBe(TripStatus::Pending);
+})->with(['same driver' => 'driverA', 'other driver' => 'driverB']);
