@@ -18,8 +18,8 @@ beforeEach(function () {
     Gate::before(fn () => true);
     Role::create(['name' => 'driver', 'guard_name' => 'web']);
 
-    $this->driverA = User::factory()->create(['name' => 'Tài xế A']);
-    $this->driverB = User::factory()->create(['name' => 'Tài xế B']);
+    $this->driverA = User::factory()->create(['name' => 'Tài xế A', 'employee_code' => 'ASGT-60010']);
+    $this->driverB = User::factory()->create(['name' => 'Tài xế B', 'employee_code' => 'ASGT 00916']);
     collect([$this->driverA, $this->driverB])->each->assignRole('driver');
 });
 
@@ -83,8 +83,8 @@ test('counts X, X/2 and Y/2 per day and work units per driver', function () {
     $rowB = collect($sheet['rows'])->firstWhere('driver.id', $this->driverB->id);
 
     expect($sheet['days'])->toHaveCount(31)
-        ->and($sheet['totals']['2026-10-05'])->toBe(['full' => 1, 'morning_half' => 1, 'night_half' => 0])
-        ->and($sheet['totals']['2026-10-06'])->toBe(['full' => 0, 'morning_half' => 1, 'night_half' => 0])
+        ->and($sheet['totals']['2026-10-05'])->toBe(['full' => 1, 'morning_half' => 1, 'night_half' => 0, 'day' => 2, 'night' => 1])
+        ->and($sheet['totals']['2026-10-06'])->toBe(['full' => 0, 'morning_half' => 1, 'night_half' => 0, 'day' => 1, 'night' => 0])
         ->and($rowA['total'])->toBe(1.5)
         ->and($rowB['total'])->toBe(0.5);
 });
@@ -109,27 +109,38 @@ test('the timesheet page renders driver rows and the daily totals', function () 
         ->assertSee('Tổng X/2');
 });
 
-test('exports the timesheet to excel with daily totals and colored cells', function () {
+test('exports the timesheet to excel with codes, daily totals and a raw shift sheet', function () {
     timesheetShift($this->driverA, '2026-10-05 08:00', '2026-10-06 08:00');
     timesheetShift($this->driverB, '2026-10-05 08:00', '2026-10-05 20:00', ShiftType::MorningHalf);
 
-    $sheet = app(DriverTimesheetExcelExporter::class)
-        ->build(DriverTimesheetService::forMonth(Carbon::parse('2026-10-01')), 'Bảng công lái xe tháng 10/2026')
-        ->getActiveSheet();
+    $book = app(DriverTimesheetExcelExporter::class)
+        ->build(DriverTimesheetService::forMonth(Carbon::parse('2026-10-01')), 'Bảng công lái xe tháng 10/2026');
+    $sheet = $book->getSheet(0);
+    $logs = $book->getSheet(1);
 
-    // Cột A: lái xe, B..AF: ngày 1..31, AG: tổng công. Ngày 05 là cột F.
+    // A: mã NV, B: họ tên, C..AG: ngày 1..31, AH: tổng công. Ngày 05 là cột G. Mã 00916 đứng trước 60010.
     expect($sheet->getCell('A1')->getValue())->toBe('Bảng công lái xe tháng 10/2026')
-        ->and($sheet->getCell('F2')->getValue())->toBe('05')
-        ->and($sheet->getCell('A3')->getValue())->toBe('Tài xế A')
-        ->and($sheet->getCell('F3')->getValue())->toBe('X')
-        ->and($sheet->getCell('F4')->getValue())->toBe('X/2')
-        ->and($sheet->getCell('AG3')->getValue())->toEqual(1.0)
+        ->and($sheet->getCell('G2')->getValue())->toBe('05')
+        ->and($sheet->getCell('A3')->getValue())->toBe('ASGT 00916')
+        ->and($sheet->getCell('B3')->getValue())->toBe('Tài xế B')
+        ->and($sheet->getCell('G3')->getValue())->toBe('X/2')
+        ->and($sheet->getCell('G4')->getValue())->toBe('X')
+        ->and($sheet->getCell('AH4')->getValue())->toEqual(1.0)
         ->and($sheet->getCell('A5')->getValue())->toBe('Tổng X')
-        ->and($sheet->getCell('F5')->getValue())->toBe(1)
-        ->and($sheet->getCell('F6')->getValue())->toBe(1)
-        ->and($sheet->getCell('F7')->getValue())->toBe(0)
-        ->and($sheet->getStyle('F3')->getFill()->getStartColor()->getRGB())->toBe('E0F2FE')
-        ->and($sheet->getAutoFilter()->getRange())->toBe('A2:AG4');
+        ->and($sheet->getCell('G5')->getValue())->toBe(1)
+        ->and($sheet->getCell('G6')->getValue())->toBe(1)
+        ->and($sheet->getCell('G7')->getValue())->toBe(0)
+        ->and($sheet->getCell('A8')->getValue())->toBe('Tổng làm ca ngày (X + X/2)')
+        ->and($sheet->getCell('G8')->getValue())->toBe(2)
+        ->and($sheet->getCell('A9')->getValue())->toBe('Tổng làm ca đêm (X + Y/2)')
+        ->and($sheet->getCell('G9')->getValue())->toBe(1)
+        ->and($sheet->getStyle('G4')->getFill()->getStartColor()->getRGB())->toBe('E0F2FE')
+        ->and($sheet->getAutoFilter()->getRange())->toBe('A2:AH4')
+        ->and($logs->getTitle())->toBe('Dữ liệu chấm vào-ra')
+        ->and($logs->getCell('A3')->getValue())->toBe('ASGT 00916')
+        ->and($logs->getCell('D3')->getValue())->toBe('05/10/2026 08:00')
+        ->and($logs->getCell('I3')->getValue())->toBe('X/2')
+        ->and($logs->getCell('A4')->getValue())->toBe('ASGT-60010');
 });
 
 test('the timesheet page downloads the excel file for the selected month', function () {
@@ -148,4 +159,54 @@ test('picking month and year switches the timesheet period', function () {
         ->assertSet('month', '2025-03')
         ->call('selectPeriod', 13, 2025)
         ->assertSet('month', now()->format('Y-m'));
+});
+
+test('orders drivers by the number in their employee code', function () {
+    $noCode = User::factory()->create(['name' => 'Không mã', 'employee_code' => null]);
+    $lower = User::factory()->create(['name' => 'Mã thường', 'employee_code' => 'asgt0025']);
+    collect([$noCode, $lower])->each->assignRole('driver');
+
+    $codes = collect(DriverTimesheetService::forMonth(Carbon::parse('2026-10-01'))['rows'])->pluck('driver.name')->all();
+
+    expect($codes)->toBe(['Mã thường', 'Tài xế B', 'Tài xế A', 'Không mã']);
+});
+
+test('lists raw check-in and check-out per shift and flags a different picked shift', function () {
+    Carbon::setTestNow('2026-10-20 10:00');
+    timesheetShift($this->driverA, '2026-10-05 08:00', '2026-10-06 08:00', ShiftType::MorningHalf);
+    timesheetShift($this->driverA, '2026-10-06 08:00', '2026-10-06 20:00', ShiftType::MorningHalf);
+    timesheetShift($this->driverB, '2026-10-20 07:30', null);
+
+    $logs = DriverTimesheetService::forMonth(Carbon::parse('2026-10-01'))['logs'];
+
+    expect($logs)->toHaveCount(3)
+        ->and($logs[0]['driver']->is($this->driverB))->toBeTrue()
+        ->and($logs[0]['end'])->toBeNull()
+        ->and($logs[0]['type'])->toBe(ShiftType::MorningHalf)
+        ->and($logs[1]['date'])->toBe('2026-10-05')
+        ->and($logs[1]['day_hours'])->toBe(12.0)
+        ->and($logs[1]['night_hours'])->toBe(12.0)
+        ->and($logs[1]['picked'])->toBe(ShiftType::MorningHalf)
+        ->and($logs[1]['type'])->toBe(ShiftType::Full)
+        ->and($logs[1]['mismatch'])->toBeTrue()
+        ->and($logs[2]['mismatch'])->toBeFalse();
+});
+
+test('clicking a timesheet cell filters the raw shift table to that driver and day', function () {
+    timesheetShift($this->driverA, '2026-10-05 08:00', '2026-10-05 20:00', ShiftType::MorningHalf);
+    timesheetShift($this->driverA, '2026-10-07 08:00', '2026-10-07 20:00', ShiftType::MorningHalf);
+    timesheetShift($this->driverB, '2026-10-05 20:00', '2026-10-06 08:00', ShiftType::NightHalf);
+    $this->actingAs(User::factory()->create());
+
+    $page = Livewire::test(DriverTimesheetReport::class, ['month' => '2026-10'])
+        ->assertSee('Dữ liệu chấm vào/ra')
+        ->assertSee('Tổng làm ca ngày');
+
+    expect($page->instance()->filteredLogs())->toHaveCount(3);
+
+    $page->call('focusCell', $this->driverA->id, '2026-10-05');
+    expect($page->instance()->filteredLogs())->toHaveCount(1);
+
+    $page->call('clearLogFilter')->set('logSearch', '00916');
+    expect($page->instance()->filteredLogs())->toHaveCount(1);
 });

@@ -22,7 +22,7 @@ class DriverTimesheetService
     /**
      * Ca thuộc ngày công nào và được tính X, X/2 hay Y/2.
      *
-     * @return array{date: string, day: bool, night: bool, type: ShiftType}
+     * @return array{date: string, day: bool, night: bool, type: ShiftType, day_hours: float, night_hours: float}
      */
     public static function classify(CarbonInterface $start, CarbonInterface $end): array
     {
@@ -47,59 +47,85 @@ class DriverTimesheetService
             'day' => $day,
             'night' => $night,
             'type' => self::typeFor($day, $night),
+            'day_hours' => round($dayHours, 2),
+            'night_hours' => round($nightHours, 2),
         ];
     }
 
     /**
-     * Bảng công của một tháng: mỗi lái xe một dòng, mỗi ngày một ô, kèm dòng tổng theo ngày.
+     * Bảng công của một tháng: mỗi lái xe một dòng (xếp theo số trong mã nhân viên), mỗi ngày một ô,
+     * dòng tổng theo ngày, và danh sách ca chấm vào/ra gốc để đối chiếu.
      *
      * @return array{
      *     days: list<Carbon>,
      *     rows: list<array{driver: User, cells: array<string, ShiftType>, total: float}>,
-     *     totals: array<string, array{full: int, morning_half: int, night_half: int}>
+     *     totals: array<string, array{full: int, morning_half: int, night_half: int, day: int, night: int}>,
+     *     logs: list<array{driver: User, date: string, picked: ?ShiftType, start: Carbon, end: ?Carbon, day_hours: float, night_hours: float, type: ShiftType, mismatch: bool, plate: ?string}>
      * }
      */
     public static function forMonth(CarbonInterface $month, ?string $station = null): array
     {
         $firstDay = Carbon::parse($month)->startOfMonth();
         $days = collect(range(0, $firstDay->daysInMonth - 1))->map(fn (int $i) => $firstDay->copy()->addDays($i));
-        $dayKeys = $days->map->toDateString()->all();
+        $dayKeys = array_flip($days->map->toDateString()->all());
 
         $shifts = DriverShift::query()
+            ->with('vehicle:id,plate_number')
             ->whereBetween('start_time', [$firstDay->copy()->subDay(), $firstDay->copy()->addMonthNoOverflow()->addDay()])
-            ->get(['driver_id', 'start_time', 'end_time']);
+            ->orderBy('start_time')
+            ->get(['id', 'driver_id', 'vehicle_id', 'shift_type', 'start_time', 'end_time']);
 
-        /** @var array<int, array<string, array{day: bool, night: bool}>> $halves */
-        $halves = [];
+        /** @var array<int, list<array{shift: DriverShift, result: array{date: string, day: bool, night: bool, type: ShiftType, day_hours: float, night_hours: float}}>> $byDriver */
+        $byDriver = [];
         foreach ($shifts as $shift) {
             $result = self::classify($shift->start_time, self::effectiveEnd($shift));
-            if (! in_array($result['date'], $dayKeys, true)) {
-                continue;
+            if (isset($dayKeys[$result['date']])) {
+                $byDriver[$shift->driver_id][] = ['shift' => $shift, 'result' => $result];
             }
-
-            $current = $halves[$shift->driver_id][$result['date']] ?? ['day' => false, 'night' => false];
-            $halves[$shift->driver_id][$result['date']] = [
-                'day' => $current['day'] || $result['day'],
-                'night' => $current['night'] || $result['night'],
-            ];
         }
 
         $drivers = User::query()
             ->role('driver')
-            ->where(fn ($q) => $q->where('is_active', true)->orWhereIn('id', array_keys($halves)))
+            ->where(fn ($q) => $q->where('is_active', true)->orWhereIn('id', array_keys($byDriver)))
             ->when($station, fn ($q) => $q->where('station', $station))
-            ->orderBy('name')
-            ->get();
+            ->get()
+            ->sortBy(fn (User $driver) => self::employeeSortKey($driver->employee_code))
+            ->values();
 
-        $totals = array_fill_keys($dayKeys, ['full' => 0, 'morning_half' => 0, 'night_half' => 0]);
+        $totals = array_fill_keys(array_keys($dayKeys), ['full' => 0, 'morning_half' => 0, 'night_half' => 0, 'day' => 0, 'night' => 0]);
         $rows = [];
+        $logs = [];
 
         foreach ($drivers as $driver) {
+            $halves = [];
+            foreach ($byDriver[$driver->id] ?? [] as ['shift' => $shift, 'result' => $result]) {
+                $current = $halves[$result['date']] ?? ['day' => false, 'night' => false];
+                $halves[$result['date']] = [
+                    'day' => $current['day'] || $result['day'],
+                    'night' => $current['night'] || $result['night'],
+                ];
+
+                $logs[] = [
+                    'driver' => $driver,
+                    'date' => $result['date'],
+                    'picked' => $shift->shift_type,
+                    'start' => $shift->start_time,
+                    'end' => $shift->end_time,
+                    'day_hours' => $result['day_hours'],
+                    'night_hours' => $result['night_hours'],
+                    'type' => $result['type'],
+                    'mismatch' => $shift->shift_type !== $result['type'],
+                    'plate' => $shift->vehicle?->plate_number,
+                ];
+            }
+
             $cells = [];
-            foreach ($halves[$driver->id] ?? [] as $date => $half) {
+            foreach ($halves as $date => $half) {
                 $type = self::typeFor($half['day'], $half['night']);
                 $cells[$date] = $type;
                 $totals[$date][self::totalKey($type)]++;
+                $totals[$date]['day'] += $half['day'] ? 1 : 0;
+                $totals[$date]['night'] += $half['night'] ? 1 : 0;
             }
 
             $rows[] = [
@@ -109,7 +135,20 @@ class DriverTimesheetService
             ];
         }
 
-        return ['days' => $days->all(), 'rows' => $rows, 'totals' => $totals];
+        return ['days' => $days->all(), 'rows' => $rows, 'totals' => $totals, 'logs' => $logs];
+    }
+
+    /**
+     * Khoá sắp xếp theo phần số trong mã nhân viên (mã nhập lẫn kiểu "ASGT-60006", "ASGT 00916", "asgt0025");
+     * lái xe chưa có mã xếp cuối.
+     */
+    public static function employeeSortKey(?string $code): string
+    {
+        $digits = preg_replace('/\D/', '', (string) $code);
+
+        return $digits === ''
+            ? '1|'.mb_strtolower((string) $code)
+            : '0|'.str_pad(ltrim($digits, '0'), 20, '0', STR_PAD_LEFT).'|'.mb_strtolower((string) $code);
     }
 
     public static function label(ShiftType $type): string
