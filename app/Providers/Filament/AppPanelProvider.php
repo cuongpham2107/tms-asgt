@@ -117,7 +117,7 @@ class AppPanelProvider extends PanelProvider
                     ->selectable()
                     ->editable(),
                 ActivitylogPlugin::make()
-                    ->navigationGroup('Quản lý danh mục')
+                    ->navigationGroup('Cấu hình')
                     ->navigationCountBadge(false)
                     ->label('Nhật ký hoạt động')
                     ->pluralLabel('Nhật ký hoạt động')
