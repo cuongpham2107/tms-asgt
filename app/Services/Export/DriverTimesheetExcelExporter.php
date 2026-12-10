@@ -33,6 +33,8 @@ class DriverTimesheetExcelExporter
 
     private const MISMATCH_COLOR = 'FFE4E6';
 
+    private const MISMATCH_FONT_COLOR = 'BE123C';
+
     /** @var array<string, string> */
     private const TOTAL_LABELS = [
         'full' => 'Tổng X',
@@ -59,9 +61,14 @@ class DriverTimesheetExcelExporter
             $row['driver']->employee_code,
             $row['driver']->name,
             ...array_map(function ($day) use ($row): ?string {
-                $type = $row['cells'][$day->toDateString()] ?? null;
+                $date = $day->toDateString();
+                $type = $row['cells'][$date] ?? null;
 
-                return $type ? DriverTimesheetService::label($type) : null;
+                return match (true) {
+                    $type !== null => DriverTimesheetService::label($type),
+                    isset($row['short'][$date]) => '!',
+                    default => null,
+                };
             }, $days),
             $row['total'],
         ], $sheetData['rows']);
@@ -88,9 +95,18 @@ class DriverTimesheetExcelExporter
 
         foreach ($sheetData['rows'] as $index => $row) {
             foreach ($days as $dayIndex => $day) {
-                $type = $row['cells'][$day->toDateString()] ?? null;
+                $date = $day->toDateString();
+                $type = $row['cells'][$date] ?? null;
+                $cell = $sheet->getStyle(Coordinate::stringFromColumnIndex($dayIndex + 3).($index + 3));
+
                 if ($type) {
-                    $this->fill($sheet->getStyle(Coordinate::stringFromColumnIndex($dayIndex + 3).($index + 3)), DriverTimesheetService::totalKey($type));
+                    $this->fill($cell, DriverTimesheetService::totalKey($type));
+                } elseif (isset($row['short'][$date])) {
+                    $cell->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB(self::MISMATCH_COLOR);
+                }
+
+                if (isset($row['short'][$date]) || isset($row['mismatch'][$date])) {
+                    $cell->getFont()->setBold(true)->getColor()->setRGB(self::MISMATCH_FONT_COLOR);
                 }
             }
         }
@@ -108,7 +124,7 @@ class DriverTimesheetExcelExporter
     }
 
     /**
-     * @param  list<array{driver: User, date: string, picked: ?ShiftType, start: Carbon, end: ?Carbon, day_hours: float, night_hours: float, type: ShiftType, mismatch: bool, plate: ?string}>  $logs
+     * @param  list<array{driver: User, date: string, picked: ?ShiftType, start: Carbon, end: ?Carbon, day_hours: float, night_hours: float, type: ?ShiftType, mismatch: bool, plate: ?string}>  $logs
      */
     private function buildLogSheet(array $logs, string $title): Worksheet
     {
@@ -121,8 +137,12 @@ class DriverTimesheetExcelExporter
             $log['day_hours'],
             $log['night_hours'],
             $log['picked'] ? DriverTimesheetService::label($log['picked']) : null,
-            DriverTimesheetService::label($log['type']),
-            $log['mismatch'] ? 'Lệch ca chọn trên app' : null,
+            $log['type'] ? DriverTimesheetService::label($log['type']) : 'Thiếu giờ',
+            match (true) {
+                $log['type'] === null => 'Thiếu giờ, không tính công',
+                $log['mismatch'] => 'Lệch ca chọn trên app',
+                default => null,
+            },
             $log['plate'],
         ], $logs);
 

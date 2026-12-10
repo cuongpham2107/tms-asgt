@@ -16,15 +16,17 @@ class DriverTimesheetService
 {
     /**
      * Số giờ tối thiểu làm trong một khung (ngày / đêm) để được tính nửa công của khung đó.
+     * Ca đã kết thúc mà không khung nào đủ số giờ này thì không tự tính công (ô hiện "!" để người làm công xem lại).
      */
-    public const MIN_HALF_HOURS = 4;
+    public const MIN_HALF_HOURS = 6;
 
     /**
-     * Ca thuộc ngày công nào và được tính X, X/2 hay Y/2.
+     * Ca thuộc ngày công nào và được tính X, X/2 hay Y/2; type null là ca thiếu giờ (không khung nào đủ MIN_HALF_HOURS).
+     * $isOngoing: ca chưa thoát vẫn tạm tính nửa công theo khung làm nhiều giờ hơn, để không báo thiếu giờ khi ca mới bắt đầu.
      *
-     * @return array{date: string, day: bool, night: bool, type: ShiftType, day_hours: float, night_hours: float}
+     * @return array{date: string, day: bool, night: bool, type: ?ShiftType, day_hours: float, night_hours: float}
      */
-    public static function classify(CarbonInterface $start, CarbonInterface $end): array
+    public static function classify(CarbonInterface $start, CarbonInterface $end, bool $isOngoing = false): array
     {
         $date = ShiftScheduleService::getShiftDateForStart($start);
         $dayStart = $date->copy()->setTime(8, 0);
@@ -37,7 +39,7 @@ class DriverTimesheetService
         $day = $dayHours >= self::MIN_HALF_HOURS;
         $night = $nightHours >= self::MIN_HALF_HOURS;
 
-        if (! $day && ! $night) {
+        if ($isOngoing && ! $day && ! $night) {
             $day = $dayHours >= $nightHours;
             $night = ! $day;
         }
@@ -58,9 +60,9 @@ class DriverTimesheetService
      *
      * @return array{
      *     days: list<Carbon>,
-     *     rows: list<array{driver: User, cells: array<string, ShiftType>, total: float}>,
+     *     rows: list<array{driver: User, cells: array<string, ShiftType>, short: array<string, true>, mismatch: array<string, true>, total: float}>,
      *     totals: array<string, array{full: int, morning_half: int, night_half: int, day: int, night: int}>,
-     *     logs: list<array{driver: User, date: string, picked: ?ShiftType, start: Carbon, end: ?Carbon, day_hours: float, night_hours: float, type: ShiftType, mismatch: bool, plate: ?string}>
+     *     logs: list<array{driver: User, date: string, picked: ?ShiftType, start: Carbon, end: ?Carbon, day_hours: float, night_hours: float, type: ?ShiftType, mismatch: bool, plate: ?string}>
      * }
      */
     public static function forMonth(CarbonInterface $month, ?string $station = null): array
@@ -78,7 +80,7 @@ class DriverTimesheetService
         /** @var array<int, list<array{shift: DriverShift, result: array{date: string, day: bool, night: bool, type: ShiftType, day_hours: float, night_hours: float}}>> $byDriver */
         $byDriver = [];
         foreach ($shifts as $shift) {
-            $result = self::classify($shift->start_time, self::effectiveEnd($shift));
+            $result = self::classify($shift->start_time, self::effectiveEnd($shift), $shift->end_time === null);
             if (isset($dayKeys[$result['date']])) {
                 $byDriver[$shift->driver_id][] = ['shift' => $shift, 'result' => $result];
             }
@@ -98,6 +100,7 @@ class DriverTimesheetService
 
         foreach ($drivers as $driver) {
             $halves = [];
+            $mismatch = [];
             foreach ($byDriver[$driver->id] ?? [] as ['shift' => $shift, 'result' => $result]) {
                 $current = $halves[$result['date']] ?? ['day' => false, 'night' => false];
                 $halves[$result['date']] = [
@@ -117,11 +120,22 @@ class DriverTimesheetService
                     'mismatch' => $shift->shift_type !== $result['type'],
                     'plate' => $shift->vehicle?->plate_number,
                 ];
+
+                if ($shift->shift_type !== $result['type']) {
+                    $mismatch[$result['date']] = true;
+                }
             }
 
             $cells = [];
+            $short = [];
             foreach ($halves as $date => $half) {
                 $type = self::typeFor($half['day'], $half['night']);
+                if ($type === null) {
+                    $short[$date] = true;
+
+                    continue;
+                }
+
                 $cells[$date] = $type;
                 $totals[$date][self::totalKey($type)]++;
                 $totals[$date]['day'] += $half['day'] ? 1 : 0;
@@ -131,6 +145,8 @@ class DriverTimesheetService
             $rows[] = [
                 'driver' => $driver,
                 'cells' => $cells,
+                'short' => $short,
+                'mismatch' => array_diff_key($mismatch, $short),
                 'total' => (float) array_sum(array_map(fn (ShiftType $type) => $type === ShiftType::Full ? 1.0 : 0.5, $cells)),
             ];
         }
@@ -182,12 +198,13 @@ class DriverTimesheetService
         return $overlapEnd->gt($overlapStart) ? $overlapStart->diffInMinutes($overlapEnd) / 60 : 0.0;
     }
 
-    private static function typeFor(bool $day, bool $night): ShiftType
+    private static function typeFor(bool $day, bool $night): ?ShiftType
     {
         return match (true) {
             $day && $night => ShiftType::Full,
             $night => ShiftType::NightHalf,
-            default => ShiftType::MorningHalf,
+            $day => ShiftType::MorningHalf,
+            default => null,
         };
     }
 

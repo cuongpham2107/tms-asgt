@@ -71,7 +71,9 @@
         </x-filament::button>
 
         <p class="ml-auto text-xs text-gray-500 dark:text-gray-400">
-            Tách công theo giờ vào/ra ca thực tế · Khung ngày 08:00–20:00 (X/2), khung đêm 20:00–08:00 (Y/2), làm đủ cả hai khung là X
+            Tách công theo giờ vào/ra thực tế · Đủ {{ \App\Services\Shift\DriverTimesheetService::MIN_HALF_HOURS }} tiếng trong khung 08:00–20:00 là X/2, trong khung 20:00–08:00 là Y/2, cả hai là X ·
+            <span class="font-semibold text-rose-600">!</span> thiếu giờ, không tính công ·
+            <span class="inline-block h-1.5 w-1.5 rounded-full bg-rose-500 align-middle"></span> khác ca chọn trên app
         </p>
     </div>
 
@@ -107,19 +109,27 @@
                             @php
                                 $date = $day->toDateString();
                                 $type = $row['cells'][$date] ?? null;
+                                $isShort = isset($row['short'][$date]);
+                                $isMismatch = isset($row['mismatch'][$date]);
                                 $isFocused = $logDriverId === $row['driver']->id && $logDate === $date;
                             @endphp
                             <td
-                                @if ($type)
+                                @if ($type || $isShort)
                                     wire:click="focusCell({{ $row['driver']->id }}, '{{ $date }}')"
-                                    title="Xem giờ chấm vào/ra"
+                                    title="{{ $isShort ? 'Thiếu giờ, không tính công. Bấm để xem giờ chấm vào/ra' : ($isMismatch ? 'Khác ca chọn trên app. Bấm để xem giờ chấm vào/ra' : 'Xem giờ chấm vào/ra') }}"
                                 @endif
                                 @class([
-                                    'border border-gray-200 px-1 py-1.5 text-center font-semibold dark:border-gray-700',
+                                    'relative border border-gray-200 px-1 py-1.5 text-center font-semibold dark:border-gray-700',
                                     $type ? $cellClasses[$service::totalKey($type)].' cursor-pointer hover:brightness-95' : '',
+                                    'cursor-pointer bg-rose-100 text-rose-700 hover:brightness-95 dark:bg-rose-500/20 dark:text-rose-300' => $isShort,
                                     'ring-2 ring-inset ring-[#008fd5]' => $isFocused,
                                 ])
-                            >{{ $type ? $service::label($type) : '' }}</td>
+                            >
+                                {{ $type ? $service::label($type) : ($isShort ? '!' : '') }}
+                                @if ($isMismatch)
+                                    <span class="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-rose-500" aria-label="Khác ca chọn trên app"></span>
+                                @endif
+                            </td>
                         @endforeach
                         <td class="border border-gray-200 px-2 py-1.5 text-center font-bold dark:border-gray-700">
                             {{ rtrim(rtrim(number_format($row['total'], 1, ',', ''), '0'), ',') }}
@@ -211,9 +221,13 @@
                             <td class="px-3 py-1.5 tabular-nums">{{ $hours($log['night_hours']) }}</td>
                             <td class="px-3 py-1.5">{{ $log['picked'] ? $service::label($log['picked']) : '—' }}</td>
                             <td @class(['px-3 py-1.5 font-semibold', 'text-rose-700 dark:text-rose-300' => $log['mismatch']])>
-                                {{ $service::label($log['type']) }}
-                                @if ($log['mismatch'])
-                                    <span class="font-normal">(lệch ca chọn)</span>
+                                @if ($log['type'])
+                                    {{ $service::label($log['type']) }}
+                                    @if ($log['mismatch'])
+                                        <span class="font-normal">(lệch ca chọn)</span>
+                                    @endif
+                                @else
+                                    Thiếu giờ, không tính công
                                 @endif
                             </td>
                             <td class="px-3 py-1.5">{{ $log['plate'] ?? '—' }}</td>

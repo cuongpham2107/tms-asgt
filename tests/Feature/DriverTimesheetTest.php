@@ -33,7 +33,7 @@ function timesheetShift(User $driver, string $start, ?string $end, ShiftType $ty
     ]);
 }
 
-test('classifies a shift from its actual start and end times', function (string $start, string $end, ShiftType $expected) {
+test('classifies a shift from its actual start and end times', function (string $start, string $end, ?ShiftType $expected) {
     expect(DriverTimesheetService::classify(Carbon::parse($start), Carbon::parse($end))['type'])->toBe($expected);
 })->with([
     'day only' => ['2026-10-05 08:00', '2026-10-05 19:30', ShiftType::MorningHalf],
@@ -41,7 +41,10 @@ test('classifies a shift from its actual start and end times', function (string 
     'full 24h' => ['2026-10-05 07:40', '2026-10-06 08:00', ShiftType::Full],
     'day overrun under threshold stays X/2' => ['2026-10-05 08:00', '2026-10-05 22:00', ShiftType::MorningHalf],
     'night starting late evening' => ['2026-10-05 17:00', '2026-10-06 08:00', ShiftType::NightHalf],
-    'short shift falls back to larger window' => ['2026-10-05 18:00', '2026-10-05 23:00', ShiftType::NightHalf],
+    'night 6h is enough for Y/2' => ['2026-10-05 20:00', '2026-10-06 02:00', ShiftType::NightHalf],
+    'X needs 6h in both windows' => ['2026-10-05 14:00', '2026-10-06 02:00', ShiftType::Full],
+    'short shift earns nothing' => ['2026-10-05 09:00', '2026-10-05 11:00', null],
+    '4h + 4h is not enough for any half' => ['2026-10-05 16:00', '2026-10-06 00:00', null],
     'early-morning start belongs to previous night' => ['2026-10-06 02:00', '2026-10-06 08:00', ShiftType::NightHalf],
 ]);
 
@@ -209,4 +212,45 @@ test('clicking a timesheet cell filters the raw shift table to that driver and d
 
     $page->call('clearLogFilter')->set('logSearch', '00916');
     expect($page->instance()->filteredLogs())->toHaveCount(1);
+});
+
+test('a closed shift short of 6h in every window is flagged and earns no work unit', function () {
+    timesheetShift($this->driverA, '2026-10-05 09:00', '2026-10-05 11:00');
+    timesheetShift($this->driverA, '2026-10-06 08:00', '2026-10-06 20:00', ShiftType::MorningHalf);
+
+    $sheet = DriverTimesheetService::forMonth(Carbon::parse('2026-10-01'));
+    $row = collect($sheet['rows'])->firstWhere('driver.id', $this->driverA->id);
+    $log = collect($sheet['logs'])->firstWhere('date', '2026-10-05');
+
+    expect($row['cells'])->not->toHaveKey('2026-10-05')
+        ->and($row['short'])->toBe(['2026-10-05' => true])
+        ->and($row['total'])->toBe(0.5)
+        ->and($sheet['totals']['2026-10-05'])->toBe(['full' => 0, 'morning_half' => 0, 'night_half' => 0, 'day' => 0, 'night' => 0])
+        ->and($log['type'])->toBeNull()
+        ->and($log['mismatch'])->toBeTrue();
+});
+
+test('flags timesheet cells whose work differs from the shift picked in the app', function () {
+    timesheetShift($this->driverA, '2026-10-05 08:00', '2026-10-05 17:00', ShiftType::Full);
+    timesheetShift($this->driverA, '2026-10-06 08:00', '2026-10-06 20:00', ShiftType::MorningHalf);
+
+    $row = collect(DriverTimesheetService::forMonth(Carbon::parse('2026-10-01'))['rows'])->firstWhere('driver.id', $this->driverA->id);
+
+    expect($row['cells']['2026-10-05'])->toBe(ShiftType::MorningHalf)
+        ->and($row['mismatch'])->toBe(['2026-10-05' => true]);
+});
+
+test('marks short and mismatched cells in the excel export', function () {
+    timesheetShift($this->driverB, '2026-10-05 09:00', '2026-10-05 11:00');
+    timesheetShift($this->driverB, '2026-10-06 08:00', '2026-10-06 17:00', ShiftType::Full);
+
+    $sheet = app(DriverTimesheetExcelExporter::class)
+        ->build(DriverTimesheetService::forMonth(Carbon::parse('2026-10-01')), 'Bảng công')
+        ->getSheet(0);
+
+    // Dòng 3 là tài xế B (mã 00916); ngày 05 là cột G, ngày 06 là cột H.
+    expect($sheet->getCell('G3')->getValue())->toBe('!')
+        ->and($sheet->getStyle('G3')->getFill()->getStartColor()->getRGB())->toBe('FFE4E6')
+        ->and($sheet->getCell('H3')->getValue())->toBe('X/2')
+        ->and($sheet->getStyle('H3')->getFont()->getColor()->getRGB())->toBe('BE123C');
 });
