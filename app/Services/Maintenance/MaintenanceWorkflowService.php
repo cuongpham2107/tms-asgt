@@ -5,6 +5,7 @@ namespace App\Services\Maintenance;
 use App\Enums\MaintenanceJobStatus;
 use App\Enums\MaintenanceJobType;
 use App\Enums\MaintenanceTriggerType;
+use App\Enums\Priority;
 use App\Filament\Resources\Trips\Actions\CreateBdscTripAction;
 use App\Models\Vehicle;
 use App\Models\VehicleMaintenanceJob;
@@ -39,7 +40,7 @@ class MaintenanceWorkflowService
                 'vehicle_id' => $jobData['vehicle_id'],
                 'title' => $jobData['title'],
                 'job_type' => $jobType,
-                'priority' => filled($jobData['priority'] ?? null) ? $jobData['priority'] : 'medium',
+                'priority' => filled($jobData['priority'] ?? null) ? $jobData['priority'] : Priority::Medium->value,
                 'planned_date' => $jobData['planned_date'],
                 'estimated_cost' => $jobData['estimated_cost'] ?? null,
                 'garage' => $jobData['garage'] ?? null,
@@ -96,7 +97,7 @@ class MaintenanceWorkflowService
                 'vehicle_id' => $vehicle->id,
                 'name' => $scheduleData['name'],
                 'job_type' => $scheduleData['job_type'],
-                'priority' => filled($scheduleData['priority'] ?? null) ? $scheduleData['priority'] : 'medium',
+                'priority' => filled($scheduleData['priority'] ?? null) ? $scheduleData['priority'] : Priority::Medium->value,
                 'description' => $scheduleData['description'] ?? null,
                 'trigger_type' => $trigger,
                 'km_interval' => $trigger->usesKm() ? $kmInterval : null,

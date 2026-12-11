@@ -134,14 +134,14 @@
                             <span>Tạo chuyến đi sửa chữa</span>
                         </button>
                     @endif
-                    @if (auth()->user()?->can('create', \App\Models\VehicleMaintenanceJob::class))
+                    @if (auth()->user()?->can('create', \App\Models\Trip::class) && auth()->user()?->can('create', \App\Models\VehicleMaintenanceJob::class))
                         <button type="button" wire:click="openCreateMaintenanceJob"
                             class="inline-flex items-center gap-1.5 rounded-lg bg-white px-3.5 py-2 text-xs font-bold text-amber-700 ring-1 ring-amber-300 shadow-xs hover:bg-amber-50 transition cursor-pointer dark:bg-gray-900 dark:text-amber-300 dark:ring-amber-700">
                             <x-filament::icon icon="heroicon-m-clipboard-document-list" class="h-4 w-4" />
                             <span>Công việc BDSC</span>
                         </button>
                     @endif
-                    @if (auth()->user()?->can('create', \App\Models\VehicleMaintenanceSchedule::class))
+                    @if (auth()->user()?->can('create', \App\Models\Trip::class) && auth()->user()?->can('create', \App\Models\VehicleMaintenanceJob::class) && auth()->user()?->can('create', \App\Models\VehicleMaintenanceSchedule::class))
                         <button type="button" wire:click="openCreateMaintenanceSchedule"
                             class="inline-flex items-center gap-1.5 rounded-lg bg-white px-3.5 py-2 text-xs font-bold text-amber-700 ring-1 ring-amber-300 shadow-xs hover:bg-amber-50 transition cursor-pointer dark:bg-gray-900 dark:text-amber-300 dark:ring-amber-700">
                             <x-filament::icon icon="heroicon-m-calendar-days" class="h-4 w-4" />

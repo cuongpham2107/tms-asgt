@@ -17,6 +17,7 @@ return new class extends Migration
                 ->after('maintenance_types')
                 ->constrained('vehicle_maintenance_jobs')
                 ->nullOnDelete();
+            $table->index('maintenance_job_id');
         });
     }
 
@@ -26,6 +27,7 @@ return new class extends Migration
     public function down(): void
     {
         Schema::table('trips', function (Blueprint $table) {
+            $table->dropIndex(['maintenance_job_id']);
             $table->dropConstrainedForeignId('maintenance_job_id');
         });
     }
