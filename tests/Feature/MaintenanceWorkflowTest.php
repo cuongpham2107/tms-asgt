@@ -204,3 +204,54 @@ test('km schedule without an interval is rejected', function () {
 
     expect(VehicleMaintenanceSchedule::count())->toBe(0);
 });
+
+test('spawnJobForSchedule does not spawn a second job while the schedule has an open job', function () {
+    $schedule = maintenanceService()->createScheduleWithFirstJob([
+        'vehicle_id' => $this->vehicle->id,
+        'name' => 'Bảo dưỡng 10.000 km',
+        'job_type' => MaintenanceJobType::PeriodicMaintenance->value,
+        'trigger_type' => MaintenanceTriggerType::ByKm->value,
+        'km_interval' => 10000,
+    ], [
+        'start_location_id' => $this->startLoc->id,
+        'end_location_id' => $this->workshop->id,
+    ], $this->admin->id);
+
+    $result = maintenanceService()->spawnJobForSchedule($schedule, [], today(), $this->admin->id);
+
+    expect($result)->toBeNull()
+        ->and($schedule->maintenanceJobs()->count())->toBe(1)
+        ->and(Trip::count())->toBe(1);
+});
+
+test('nextTriggers advances km and date from the completed service', function () {
+    $schedule = maintenanceService()->createScheduleWithFirstJob([
+        'vehicle_id' => $this->vehicle->id,
+        'name' => 'Bảo dưỡng cả hai',
+        'job_type' => MaintenanceJobType::PeriodicMaintenance->value,
+        'trigger_type' => MaintenanceTriggerType::Both->value,
+        'km_interval' => 10000,
+        'date_interval_days' => 90,
+    ], [
+        'start_location_id' => $this->startLoc->id,
+        'end_location_id' => $this->workshop->id,
+    ], $this->admin->id);
+
+    expect(maintenanceService()->nextTriggers($schedule, 51000, today()))->toBe([
+        'km_next_trigger' => 61000.0,
+        'date_next_trigger' => today()->addDays(90)->toDateString(),
+    ]);
+
+    $byKmSchedule = maintenanceService()->createScheduleWithFirstJob([
+        'vehicle_id' => $this->vehicle->id,
+        'name' => 'Bảo dưỡng theo km',
+        'job_type' => MaintenanceJobType::PeriodicMaintenance->value,
+        'trigger_type' => MaintenanceTriggerType::ByKm->value,
+        'km_interval' => 10000,
+    ], [
+        'start_location_id' => $this->startLoc->id,
+        'end_location_id' => $this->workshop->id,
+    ], $this->admin->id);
+
+    expect(maintenanceService()->nextTriggers($byKmSchedule, 51000, today())['date_next_trigger'])->toBeNull();
+});
