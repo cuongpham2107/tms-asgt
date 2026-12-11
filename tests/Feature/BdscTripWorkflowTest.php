@@ -20,6 +20,7 @@ use App\Models\TripCheckpoint;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\Km\TripKmSplitService;
+use App\Services\Trip\DeliveryProgressSyncService;
 use Database\Seeders\BdscLocationSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
@@ -289,3 +290,26 @@ test('cargo trip cannot start on a vehicle while its bdsc trip is running', func
 
     expect($cargoTrip->fresh()->status)->toBe(TripStatus::Pending);
 })->with(['same driver' => 'driverA', 'other driver' => 'driverB']);
+
+test('re-syncing a started bdsc trip keeps it started so the driver app still offers handover', function () {
+    $trip = CreateBdscTripAction::createBdscTrip([
+        'maintenance_types' => [MaintenanceType::Repair->value],
+        'start_location_id' => $this->startLoc->id,
+        'end_location_id' => $this->workshop->id,
+        'planned_at' => now(),
+        'vehicle_id' => $this->vehicle->id,
+        'driver_id' => $this->driverA->id,
+    ], $this->admin->id);
+
+    $this->actingAs($this->driverA, 'sanctum')
+        ->postJson("/api/driver/trips/{$trip->id}/checkpoints", [
+            'checkpoint_type' => CheckpointType::Started->value,
+            'occurred_at' => now()->subMinutes(10)->toIso8601String(),
+            'km_reading' => 10000,
+        ])
+        ->assertOk();
+
+    app(DeliveryProgressSyncService::class)->syncTripCheckpointsState($trip->fresh());
+
+    expect($trip->fresh()->status)->toBe(TripStatus::Started);
+});

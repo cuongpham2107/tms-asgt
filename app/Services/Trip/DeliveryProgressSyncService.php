@@ -302,7 +302,8 @@ class DeliveryProgressSyncService
         }
 
         // Chuyến không hàng đang mở (chưa có mốc kết thúc): giữ trạng thái ReturnTrip thay vì chuyển sang Started.
-        if ($trip->is_empty_run && $latestCheckpoint->checkpoint_type === CheckpointType::Started) {
+        // Chuyến BDSC giữ Started: app lái xe ẩn nút "Bàn giao xe" khi chuyến ở ReturnTrip.
+        if ($trip->is_empty_run && ! $trip->is_bdsc && $latestCheckpoint->checkpoint_type === CheckpointType::Started) {
             return TripStatus::ReturnTrip;
         }
 
