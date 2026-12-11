@@ -2,6 +2,7 @@
 
 namespace App\Observers;
 
+use App\Enums\MaintenanceJobStatus;
 use App\Enums\TripKmReportStatus;
 use App\Enums\TripStatus;
 use App\Events\TripUpdated;
@@ -66,6 +67,7 @@ class TripObserver
     public function updated(Trip $trip): void
     {
         $this->broadcastTripChange($trip, 'updated');
+        $this->syncMaintenanceJobStatus($trip);
 
         if ($trip->wasChanged('status') && $trip->status === TripStatus::Completed) {
             app(TripCompletionService::class)->completeOrders($trip);
@@ -94,6 +96,31 @@ class TripObserver
         $this->broadcastTripChange($trip, 'deleted');
         Vehicle::syncIdleStatus($trip->vehicle_id, $trip->id);
         $this->invalidateTransportCardsCache();
+    }
+
+    /**
+     * Chuyến BDSC gắn Job: chạy → Job đang thực hiện; huỷ → Job chờ thực hiện. Tới xưởng (Completed) chưa phải xong việc.
+     */
+    private function syncMaintenanceJobStatus(Trip $trip): void
+    {
+        if ($trip->maintenance_job_id === null || ! $trip->wasChanged('status')) {
+            return;
+        }
+
+        $job = $trip->maintenanceJob;
+        if ($job === null || ! $job->isOpen()) {
+            return;
+        }
+
+        $target = match ($trip->status) {
+            TripStatus::Pending => null,
+            TripStatus::Cancelled => MaintenanceJobStatus::Pending,
+            default => MaintenanceJobStatus::InProgress,
+        };
+
+        if ($target !== null && $job->status !== $target) {
+            $job->update(['status' => $target]);
+        }
     }
 
     private function invalidateTransportCardsCache(): void

@@ -6,6 +6,7 @@ use App\Enums\MaintenanceTriggerType;
 use App\Enums\MaintenanceType;
 use App\Enums\Priority;
 use App\Enums\ShiftType;
+use App\Enums\TripStatus;
 use App\Enums\VehicleOwnerType;
 use App\Enums\VehicleStatus;
 use App\Enums\VehicleType;
@@ -254,4 +255,58 @@ test('nextTriggers advances km and date from the completed service', function ()
     ], $this->admin->id);
 
     expect(maintenanceService()->nextTriggers($byKmSchedule, 51000, today())['date_next_trigger'])->toBeNull();
+});
+
+function makeRepairJob(): VehicleMaintenanceJob
+{
+    return maintenanceService()->createJobWithTrip([
+        'vehicle_id' => test()->vehicle->id,
+        'title' => 'Sửa điều hòa',
+        'job_type' => MaintenanceJobType::Repair->value,
+        'planned_date' => today()->toDateString(),
+    ], [
+        'start_location_id' => test()->startLoc->id,
+        'end_location_id' => test()->workshop->id,
+    ], test()->admin->id);
+}
+
+test('job follows its trip: started → in progress, completed → still in progress', function () {
+    $job = makeRepairJob();
+    $trip = $job->latestTrip;
+
+    $trip->update(['status' => TripStatus::Started]);
+    expect($job->fresh()->status)->toBe(MaintenanceJobStatus::InProgress);
+
+    $trip->update(['status' => TripStatus::Completed]);
+    expect($job->fresh()->status)->toBe(MaintenanceJobStatus::InProgress);
+});
+
+test('cancelling the trip puts the job back to pending', function () {
+    $job = makeRepairJob();
+    $trip = $job->latestTrip;
+    $trip->update(['status' => TripStatus::Started]);
+
+    $trip->update(['status' => TripStatus::Cancelled, 'cancelled_at' => now()]);
+
+    expect($job->fresh()->status)->toBe(MaintenanceJobStatus::Pending);
+});
+
+test('a completed job is not touched by later trip changes', function () {
+    $job = makeRepairJob();
+    $job->update(['status' => MaintenanceJobStatus::Completed, 'completed_at' => now()]);
+
+    $job->latestTrip->update(['status' => TripStatus::Cancelled, 'cancelled_at' => now()]);
+
+    expect($job->fresh()->status)->toBe(MaintenanceJobStatus::Completed);
+});
+
+test('bdsc trips without a job are unaffected', function () {
+    $trip = CreateBdscTripAction::createBdscTrip([
+        'maintenance_types' => [MaintenanceType::Repair->value],
+        'vehicle_id' => $this->vehicle->id,
+    ], $this->admin->id);
+
+    $trip->update(['status' => TripStatus::Started]);
+
+    expect(VehicleMaintenanceJob::count())->toBe(0);
 });
