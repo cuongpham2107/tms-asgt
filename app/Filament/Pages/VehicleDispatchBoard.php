@@ -16,6 +16,8 @@ use App\Filament\Forms\Components\DriverPicker;
 use App\Filament\Resources\Orders\Actions\AssignTransportAction;
 use App\Filament\Resources\Orders\Actions\Concerns\CreatesOrderTransportCards;
 use App\Filament\Resources\Trips\Actions\CreateBdscTripAction;
+use App\Filament\Resources\Trips\Actions\CreateMaintenanceJobAction;
+use App\Filament\Resources\Trips\Actions\CreateMaintenanceScheduleAction;
 use App\Filament\Resources\Trips\Actions\EditTripAction;
 use App\Filament\Resources\Trips\Actions\ReassignDriverAction;
 use App\Filament\Resources\Trips\Actions\ResolveKmReportAction;
@@ -300,6 +302,28 @@ class VehicleDispatchBoard extends Page implements HasTable
             ->after(fn () => $this->dataVersion++);
     }
 
+    public function openCreateMaintenanceJob(): void
+    {
+        $this->mountAction('create_maintenance_job');
+    }
+
+    public function create_maintenance_jobAction(): Action
+    {
+        return CreateMaintenanceJobAction::make('create_maintenance_job')
+            ->after(fn () => $this->dataVersion++);
+    }
+
+    public function openCreateMaintenanceSchedule(): void
+    {
+        $this->mountAction('create_maintenance_schedule');
+    }
+
+    public function create_maintenance_scheduleAction(): Action
+    {
+        return CreateMaintenanceScheduleAction::make('create_maintenance_schedule')
+            ->after(fn () => $this->dataVersion++);
+    }
+
     /**
      * Tab Kế hoạch BDSC: bấm "Gán lái" cho chuyến BDSC chưa có tài xế.
      */
@@ -435,7 +459,7 @@ class VehicleDispatchBoard extends Page implements HasTable
     {
         return Trip::query()
             ->bdscPlan()
-            ->with(['vehicle', 'startLocation', 'endLocation', 'createdBy'])
+            ->with(['vehicle', 'startLocation', 'endLocation', 'createdBy', 'maintenanceJob.schedule'])
             ->orderByRaw('COALESCE(planned_at, created_at) ASC')
             ->orderBy('id')
             ->get();

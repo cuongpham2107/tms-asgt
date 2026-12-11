@@ -123,16 +123,32 @@
                     </p>
                 </div>
 
-                @if (auth()->user()?->can('create', \App\Models\Trip::class))
-                    <button
-                        type="button"
-                        wire:click="openCreateBdscTrip"
-                        class="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-amber-700 transition cursor-pointer"
-                    >
-                        <x-filament::icon icon="heroicon-m-plus" class="h-4 w-4" />
-                        <span>Tạo chuyến đi sửa chữa</span>
-                    </button>
-                @endif
+                <div class="flex flex-wrap gap-2">
+                    @if (auth()->user()?->can('create', \App\Models\Trip::class))
+                        <button
+                            type="button"
+                            wire:click="openCreateBdscTrip"
+                            class="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-amber-700 transition cursor-pointer"
+                        >
+                            <x-filament::icon icon="heroicon-m-plus" class="h-4 w-4" />
+                            <span>Tạo chuyến đi sửa chữa</span>
+                        </button>
+                    @endif
+                    @if (auth()->user()?->can('create', \App\Models\VehicleMaintenanceJob::class))
+                        <button type="button" wire:click="openCreateMaintenanceJob"
+                            class="inline-flex items-center gap-1.5 rounded-lg bg-white px-3.5 py-2 text-xs font-bold text-amber-700 ring-1 ring-amber-300 shadow-xs hover:bg-amber-50 transition cursor-pointer dark:bg-gray-900 dark:text-amber-300 dark:ring-amber-700">
+                            <x-filament::icon icon="heroicon-m-clipboard-document-list" class="h-4 w-4" />
+                            <span>Công việc BDSC</span>
+                        </button>
+                    @endif
+                    @if (auth()->user()?->can('create', \App\Models\VehicleMaintenanceSchedule::class))
+                        <button type="button" wire:click="openCreateMaintenanceSchedule"
+                            class="inline-flex items-center gap-1.5 rounded-lg bg-white px-3.5 py-2 text-xs font-bold text-amber-700 ring-1 ring-amber-300 shadow-xs hover:bg-amber-50 transition cursor-pointer dark:bg-gray-900 dark:text-amber-300 dark:ring-amber-700">
+                            <x-filament::icon icon="heroicon-m-calendar-days" class="h-4 w-4" />
+                            <span>Lịch BDSC</span>
+                        </button>
+                    @endif
+                </div>
             </div>
 
             <div class="dispatch-table-container overflow-auto rounded-xl ring-1 ring-gray-950/5 dark:ring-white/10 bg-white dark:bg-gray-900 shadow-xs">
@@ -168,6 +184,18 @@
                                                 {{ $label }}
                                             </span>
                                         @endforeach
+                                        @if ($planTrip->maintenanceJob)
+                                            <span class="inline-flex items-center rounded-md bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-800 dark:bg-sky-900/50 dark:text-sky-200">
+                                                @if ($planTrip->maintenanceJob->schedule)
+                                                    Lịch: {{ $planTrip->maintenanceJob->schedule->name }}
+                                                    @if ($planTrip->maintenanceJob->schedule->km_next_trigger)
+                                                        · ~{{ number_format((float) $planTrip->maintenanceJob->schedule->km_next_trigger, 0, ',', '.') }} km
+                                                    @endif
+                                                @else
+                                                    Công việc #{{ $planTrip->maintenanceJob->id }}
+                                                @endif
+                                            </span>
+                                        @endif
                                     </div>
                                 </td>
                                 <td class="border-r border-gray-100 dark:border-white/5 px-3 py-2.5 font-medium text-gray-900 dark:text-gray-100">

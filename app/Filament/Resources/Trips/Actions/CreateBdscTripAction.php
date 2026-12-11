@@ -31,6 +31,61 @@ use Throwable;
 
 class CreateBdscTripAction extends CreatesOrderTransportCards
 {
+    /**
+     * @return array<int, Select>
+     */
+    public static function bdscLocationFields(): array
+    {
+        return [
+            Select::make('start_location_id')
+                ->label('Điểm đi')
+                ->options(fn (): array => self::getBdscStartLocationOptions())
+                ->searchable()
+                ->native(false)
+                ->required(),
+            Select::make('end_location_id')
+                ->label('Điểm đến (Xưởng / Đăng kiểm)')
+                ->options(fn (): array => self::getBdscLocationOptions())
+                ->searchable()
+                ->native(false)
+                ->required()
+                ->createOptionForm(fn (Schema $schema): array => LocationForm::configure(
+                    $schema,
+                    null,
+                    LocationType::Bdsc->value,
+                )->getComponents())
+                ->createOptionUsing(fn (array $data, Schema $schema): int => LocationForm::createFromOptionForm(
+                    $data,
+                    $schema,
+                    null,
+                    LocationType::Bdsc->value,
+                )),
+        ];
+    }
+
+    /**
+     * @return array<int, VehiclePicker|DriverPicker>
+     */
+    public static function bdscAssignmentFields(): array
+    {
+        return [
+            VehiclePicker::make('vehicle_id')
+                ->label('Phương tiện')
+                ->live()
+                ->afterStateUpdated(fn (Set $set, $state) => self::handleVehicleStateUpdated($set, $state))
+                ->cards(fn (): array => self::resolveBdscVehicleCards())
+                ->searchPlaceholder('Tìm biển số, loại xe...')
+                ->required(),
+            DriverPicker::make('driver_id')
+                ->label('Lái xe (có thể bỏ trống để đưa vào Kế hoạch BDSC)')
+                ->live()
+                ->afterStateUpdated(fn (Set $set, $state) => self::handleDriverStateUpdated($set, $state))
+                ->cards(fn (): array => self::resolveDriverCards())
+                ->searchPlaceholder('Tìm tên, email...')
+                ->nullable(),
+        ];
+    }
+
     public static function make(string $name = 'create_bdsc_trip_action'): Action
     {
         return Action::make($name)
@@ -59,29 +114,7 @@ class CreateBdscTripAction extends CreatesOrderTransportCards
                                     ->inline()
                                     ->required()
                                     ->columnSpanFull(),
-                                Select::make('start_location_id')
-                                    ->label('Điểm đi')
-                                    ->options(fn (): array => self::getBdscStartLocationOptions())
-                                    ->searchable()
-                                    ->native(false)
-                                    ->required(),
-                                Select::make('end_location_id')
-                                    ->label('Điểm đến (Xưởng / Đăng kiểm)')
-                                    ->options(fn (): array => self::getBdscLocationOptions())
-                                    ->searchable()
-                                    ->native(false)
-                                    ->required()
-                                    ->createOptionForm(fn (Schema $schema): array => LocationForm::configure(
-                                        $schema,
-                                        null,
-                                        LocationType::Bdsc->value,
-                                    )->getComponents())
-                                    ->createOptionUsing(fn (array $data, Schema $schema): int => LocationForm::createFromOptionForm(
-                                        $data,
-                                        $schema,
-                                        null,
-                                        LocationType::Bdsc->value,
-                                    )),
+                                ...self::bdscLocationFields(),
                                 DateTimePicker::make('planned_at')
                                     ->label('Thời gian dự kiến')
                                     ->seconds(false)
@@ -98,22 +131,7 @@ class CreateBdscTripAction extends CreatesOrderTransportCards
                         Tab::make('Phân xe và lái xe')
                             ->icon('heroicon-o-truck')
                             ->columns(['default' => 1, 'md' => 2])
-                            ->schema([
-                                VehiclePicker::make('vehicle_id')
-                                    ->label('Phương tiện')
-                                    ->live()
-                                    ->afterStateUpdated(fn (Set $set, $state) => self::handleVehicleStateUpdated($set, $state))
-                                    ->cards(fn (): array => self::resolveBdscVehicleCards())
-                                    ->searchPlaceholder('Tìm biển số, loại xe...')
-                                    ->required(),
-                                DriverPicker::make('driver_id')
-                                    ->label('Lái xe (có thể bỏ trống để đưa vào Kế hoạch BDSC)')
-                                    ->live()
-                                    ->afterStateUpdated(fn (Set $set, $state) => self::handleDriverStateUpdated($set, $state))
-                                    ->cards(fn (): array => self::resolveDriverCards())
-                                    ->searchPlaceholder('Tìm tên, email...')
-                                    ->nullable(),
-                            ]),
+                            ->schema(self::bdscAssignmentFields()),
                     ]),
             ])
             ->action(function (array $data): void {

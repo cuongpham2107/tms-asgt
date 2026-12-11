@@ -10,6 +10,7 @@ use App\Enums\TripStatus;
 use App\Enums\VehicleOwnerType;
 use App\Enums\VehicleStatus;
 use App\Enums\VehicleType;
+use App\Filament\Pages\VehicleDispatchBoard;
 use App\Filament\Resources\Trips\Actions\CreateBdscTripAction;
 use App\Models\DriverShift;
 use App\Models\Location;
@@ -24,6 +25,7 @@ use Database\Seeders\BdscLocationSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Gate;
+use Livewire\Livewire;
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
@@ -370,4 +372,42 @@ test('completing a scheduled job resets the schedule and spawns exactly one next
         ->and($next->latestTrip->planned_at->toDateString())->toBe($nextDate)
         ->and($next->latestTrip->end_location_id)->toBe($this->workshop->id)
         ->and($next->latestTrip->driver_id)->toBeNull();
+});
+
+test('dispatch board creates a maintenance job with its bdsc trip', function () {
+    Livewire::test(VehicleDispatchBoard::class)
+        ->callAction('create_maintenance_job', data: [
+            'title' => 'Thay lốp',
+            'job_type' => MaintenanceJobType::Repair->value,
+            'priority' => Priority::High->value,
+            'planned_date' => today()->toDateString(),
+            'start_location_id' => $this->startLoc->id,
+            'end_location_id' => $this->workshop->id,
+            'vehicle_id' => $this->vehicle->id,
+        ])
+        ->assertHasNoActionErrors();
+
+    $job = VehicleMaintenanceJob::query()->sole();
+    expect($job->title)->toBe('Thay lốp')
+        ->and($job->latestTrip)->not->toBeNull()
+        ->and($job->latestTrip->vehicle_id)->toBe($this->vehicle->id);
+});
+
+test('dispatch board creates a maintenance schedule with its first job and trip', function () {
+    Livewire::test(VehicleDispatchBoard::class)
+        ->callAction('create_maintenance_schedule', data: [
+            'name' => 'Bảo dưỡng 10.000 km',
+            'job_type' => MaintenanceJobType::PeriodicMaintenance->value,
+            'priority' => Priority::Medium->value,
+            'trigger_type' => MaintenanceTriggerType::ByKm->value,
+            'km_interval' => 10000,
+            'start_location_id' => $this->startLoc->id,
+            'end_location_id' => $this->workshop->id,
+            'vehicle_id' => $this->vehicle->id,
+        ])
+        ->assertHasNoActionErrors();
+
+    $schedule = VehicleMaintenanceSchedule::query()->sole();
+    expect((float) $schedule->km_next_trigger)->toBe(60000.0)
+        ->and($schedule->maintenanceJobs()->sole()->latestTrip)->not->toBeNull();
 });
