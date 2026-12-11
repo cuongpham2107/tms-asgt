@@ -375,6 +375,8 @@ trait HasTripStatistics
             $row['time_b'] = $row['time_b'] instanceof Carbon ? $row['time_b']->toDateTimeString() : ($row['time_b'] ? (string) $row['time_b'] : null);
             $row['time_c'] = $row['time_c'] instanceof Carbon ? $row['time_c']->toDateTimeString() : ($row['time_c'] ? (string) $row['time_c'] : null);
             $row['time_d'] = $row['time_d'] instanceof Carbon ? $row['time_d']->toDateTimeString() : ($row['time_d'] ? (string) $row['time_d'] : null);
+            // Không chuẩn hóa thì Carbon bị JSON-serialize sang UTC → cột H lệch −7 giờ.
+            $row['time_average_moving'] = ($row['time_average_moving'] ?? null) instanceof Carbon ? $row['time_average_moving']->toDateTimeString() : null;
 
             return $row;
         });

@@ -9,6 +9,7 @@ use App\Enums\OrderType;
 use App\Enums\TripStatus;
 use App\Enums\VehicleOwnerType;
 use App\Enums\VehicleType;
+use App\Filament\Pages\TripStatisticsReport;
 use App\Filament\Resources\Orders\Pages\ListOrders;
 use App\Filament\Resources\Trips\Pages\ListTrips;
 use App\Models\Area;
@@ -622,4 +623,15 @@ test('it exports weight range order with multiple delivery notes as separate row
 
     // Tổng tiền của 2 dòng = tổng đơn giá gốc
     expect((float) $sheet2->getCell('AA3')->getValue() + (float) $sheet2->getCell('AA4')->getValue())->toBe(4_745_867.0);
+});
+
+it('keeps the asg average moving time in local time on the statistics page', function () {
+    exportAsgYardWaitRow('ASG');
+
+    $rows = Livewire\Livewire::test(TripStatisticsReport::class, [
+        'startDate' => '2026-12-10',
+        'endDate' => '2026-12-11',
+    ])->instance()->getBaseFilteredRows();
+
+    expect($rows->firstWhere('code', 'ASG-5338')['time_average_moving'] ?? null)->toBe('2026-12-11 04:03:00');
 });
