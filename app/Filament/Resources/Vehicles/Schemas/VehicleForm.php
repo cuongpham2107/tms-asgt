@@ -50,7 +50,7 @@ class VehicleForm
                             ->label('Biển số xe')
                             ->prefixIcon(Heroicon::OutlinedTruck)
                             ->required()
-                            ->maxLength(8)
+                            ->maxLength(10)
                             ->live(onBlur: true)
                             ->afterStateUpdated(fn (Set $set, string $state): mixed => $set('plate_number', preg_replace('/[\s\-\.]+/', '', $state)))
                             ->unique(ignoreRecord: true),
