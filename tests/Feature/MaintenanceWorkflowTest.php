@@ -12,6 +12,7 @@ use App\Enums\VehicleStatus;
 use App\Enums\VehicleType;
 use App\Filament\Pages\VehicleDispatchBoard;
 use App\Filament\Resources\Trips\Actions\CreateBdscTripAction;
+use App\Filament\Resources\VehicleMaintenanceJobs\Pages\ListVehicleMaintenanceJobs;
 use App\Models\DriverShift;
 use App\Models\Location;
 use App\Models\Trip;
@@ -410,4 +411,23 @@ test('dispatch board creates a maintenance schedule with its first job and trip'
     $schedule = VehicleMaintenanceSchedule::query()->sole();
     expect((float) $schedule->km_next_trigger)->toBe(60000.0)
         ->and($schedule->maintenanceJobs()->sole()->latestTrip)->not->toBeNull();
+});
+
+test('complete action is visible only for open jobs and completes the job', function () {
+    $open = makeRepairJob();
+    $done = makeRepairJob();
+    $done->update(['status' => MaintenanceJobStatus::Completed, 'completed_at' => now()]);
+
+    Livewire::test(ListVehicleMaintenanceJobs::class)
+        ->assertTableActionVisible('complete_maintenance_job', $open)
+        ->assertTableActionHidden('complete_maintenance_job', $done)
+        ->callTableAction('complete_maintenance_job', $open, data: [
+            'completed_at' => today()->toDateString(),
+            'km_at_service' => 50200,
+            'actual_cost' => 1200000,
+        ])
+        ->assertHasNoTableActionErrors();
+
+    expect($open->fresh()->status)->toBe(MaintenanceJobStatus::Completed)
+        ->and($open->fresh()->actual_cost)->toBe(1200000);
 });

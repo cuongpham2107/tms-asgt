@@ -3,6 +3,9 @@
 namespace App\Filament\Resources\VehicleMaintenanceJobs\Tables;
 
 use App\Filament\BaseTable;
+use App\Filament\Resources\Trips\TripResource;
+use App\Filament\Resources\VehicleMaintenanceJobs\Actions\CompleteMaintenanceJobAction;
+use App\Models\VehicleMaintenanceJob;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
@@ -31,6 +34,12 @@ class VehicleMaintenanceJobsTable extends BaseTable
                 TextColumn::make('title')
                     ->label('Tiêu đề')
                     ->searchable(),
+                TextColumn::make('latestTrip.trip_code')
+                    ->label('Chuyến')
+                    ->placeholder('—')
+                    ->url(fn (VehicleMaintenanceJob $record): ?string => $record->latestTrip
+                        ? TripResource::getEditTripUrl($record->latestTrip)
+                        : null),
                 TextColumn::make('planned_date')
                     ->label('Ngày dự kiến')
                     ->date()
@@ -93,6 +102,7 @@ class VehicleMaintenanceJobsTable extends BaseTable
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
             ->recordActions([
+                CompleteMaintenanceJobAction::make(),
                 EditAction::make(),
             ])
             ->toolbarActions([
