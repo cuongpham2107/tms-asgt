@@ -418,6 +418,11 @@ export default function TripDetailScreen() {
     const bdscTypes: string[] = detail?.maintenance_type_labels || trip?.maintenance_type_labels || [];
     const bdscNote: string = detail?.note ?? trip?.note ?? "";
     const bdscPlannedAt: string | null = detail?.planned_at ?? trip?.planned_at ?? null;
+    // Tên loại chuyến cho khối chuyến không hàng: BDSC hiện loại bảo dưỡng/sửa chữa, còn lại là quay đầu
+    const returnTripKind = isBdsc ? "BDSC" : "quay đầu";
+    const returnTripTitle = isBdsc
+        ? `Chuyến BDSC${bdscTypes.length > 0 ? ` — ${bdscTypes.join(", ")}` : ""}`
+        : "Chuyến quay đầu — không hàng";
     const isEmptyRun =
         (detail?.is_empty_run ?? trip?.is_empty_run ?? false) === true ||
         currentStatus === "return_trip";
@@ -605,7 +610,7 @@ export default function TripDetailScreen() {
         setPendingKmConfirm({
             kind: "start_return",
             title: "Xác nhận bắt đầu chuyến",
-            actionLabel: "Bắt đầu chuyến quay đầu",
+            actionLabel: `Bắt đầu chuyến ${returnTripKind}`,
             enteredKm: sKm,
             previousKm: prev.km,
             previousKmLabel: prev.label,
@@ -653,7 +658,7 @@ export default function TripDetailScreen() {
                 token,
                 gpsRes.coords ?? undefined,
             );
-            showAlert("Thành công", "Đã kết thúc chuyến quay đầu");
+            showAlert("Thành công", `Đã kết thúc chuyến ${returnTripKind}`);
             await Promise.all([
                 load(),
                 api.shifts
@@ -692,8 +697,8 @@ export default function TripDetailScreen() {
         });
         setPendingKmConfirm({
             kind: "complete_return",
-            title: "Kết thúc chuyến quay đầu",
-            actionLabel: "Kết thúc chuyến quay đầu",
+            title: `Kết thúc chuyến ${returnTripKind}`,
+            actionLabel: `Kết thúc chuyến ${returnTripKind}`,
             enteredKm: eKm,
             previousKm: prev.km,
             previousKmLabel: prev.label,
@@ -1162,7 +1167,7 @@ export default function TripDetailScreen() {
                                 <Text
                                     style={[s.infoTitle, { color: "#059669" }]}
                                 >
-                                    Chuyến quay đầu đã hoàn thành
+                                    {`Chuyến ${returnTripKind} đã hoàn thành`}
                                 </Text>
                                 <View
                                     style={{
@@ -1263,7 +1268,7 @@ export default function TripDetailScreen() {
                                     }}
                                 />
                                 <Text style={s.infoTitle}>
-                                    Chuyến quay đầu — không hàng
+                                    {returnTripTitle}
                                 </Text>
                                 <Text
                                     style={{
@@ -1708,7 +1713,7 @@ export default function TripDetailScreen() {
                             >
                                 {completing
                                     ? "Đang xử lý..."
-                                    : "Kết thúc chuyến quay đầu"}
+                                    : `Kết thúc chuyến ${returnTripKind}`}
                             </Text>
                         </TouchableOpacity>
                     ) : isReturnTrip ? null : (
