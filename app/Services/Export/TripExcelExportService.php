@@ -183,6 +183,7 @@ class TripExcelExportService
                 || ! array_key_exists('waiting_detail', $row)
                 || ! array_key_exists('time_moving', $row)
                 || ! array_key_exists('time_warehouse_entry', $row)
+                || ! array_key_exists('time_standard_moving', $row)
             ) {
                 return true;
             }
@@ -204,7 +205,7 @@ class TripExcelExportService
                 $key = ($row['trip_id'] ?? '').':'.($row['order_id'] ?? '');
                 $fresh = $freshByKey->get($key);
                 if ($fresh !== null) {
-                    foreach (['time_loading', 'time_travel', 'time_moving', 'time_warehouse_entry', 'time_unloading', 'time_waiting_22h', 'time_total_trip', 'raw_time_loading', 'raw_time_unloading', 'waiting_minutes', 'waiting_detail', 'swap_gap_minutes', 'driver_km_splits'] as $field) {
+                    foreach (['time_loading', 'time_travel', 'time_moving', 'time_standard_moving', 'time_warehouse_entry', 'time_unloading', 'time_waiting_22h', 'time_total_trip', 'raw_time_loading', 'raw_time_unloading', 'waiting_minutes', 'waiting_detail', 'swap_gap_minutes', 'driver_km_splits'] as $field) {
                         $row[$field] = $fresh[$field] ?? null;
                     }
                 }
@@ -470,7 +471,7 @@ class TripExcelExportService
             'E4' => 'Hành trình',
             'F4' => 'Thời gian đóng hàng',
             'G4' => 'Thời gian xe chạy',
-            'H4' => 'Thời gian di chuyển trung bình',
+            'H4' => 'Thời gian di chuyển trung bình (phút)',
             'I4' => 'Thời gian vào kho',
             'J4' => 'Thời gian hạ hàng',
             'K4' => 'Thời gian xe đóng hàng (phút)',
@@ -852,6 +853,7 @@ class TripExcelExportService
 
                 $totalTravel = 0;
                 $totalMoving = 0;
+                $totalStandard = null;
                 $totalWarehouseEntry = 0;
                 $hasTravel = false;
                 $travelIntervals = [];
@@ -879,10 +881,11 @@ class TripExcelExportService
                                 $travelIntervals[] = [$cursor, $dpC];
                             }
 
-                            $legSplit = TravelTimeFormula::splitTravel(
-                                $legTravel,
-                                TravelTimeFormula::standardMinutes($routeTravelBenchmarks, $prevLocationId, $dpLocationId),
-                            );
+                            $legStandard = TravelTimeFormula::standardMinutes($routeTravelBenchmarks, $prevLocationId, $dpLocationId);
+                            $legSplit = TravelTimeFormula::splitTravel($legTravel, $legStandard);
+                            if ($legStandard !== null) {
+                                $totalStandard = ($totalStandard ?? 0) + $legStandard;
+                            }
                             $totalMoving += $legSplit['moving'];
                             $totalWarehouseEntry += $legSplit['warehouse_entry'];
                             $hasTravel = true;
@@ -936,6 +939,7 @@ class TripExcelExportService
                     'time_loading' => $time1,
                     'time_travel' => $time2,
                     'time_moving' => $hasTravel ? $totalMoving : null,
+                    'time_standard_moving' => $totalStandard ?? null,
                     'time_warehouse_entry' => $hasTravel ? $totalWarehouseEntry : null,
                     'time_unloading' => $time3,
                     'time_waiting_22h' => $time4,
@@ -955,9 +959,8 @@ class TripExcelExportService
             ? ($mC->gte($mB) ? TripSwapTimelineService::subtractGaps($mB, $mC, $unmannedGaps) : (int) abs($mC->diffInMinutes($mB)))
             : null;
         $travelIntervals = ($mB && $mC && $mC->gt($mB)) ? [[$mB, $mC]] : [];
-        $singleSplit = $time2 === null
-            ? null
-            : TravelTimeFormula::splitTravel($time2, TravelTimeFormula::standardMinutes($routeTravelBenchmarks, $fromLocationId, $toLocationId));
+        $singleStandard = TravelTimeFormula::standardMinutes($routeTravelBenchmarks, $fromLocationId, $toLocationId);
+        $singleSplit = $time2 === null ? null : TravelTimeFormula::splitTravel($time2, $singleStandard);
         $timeMoving = $singleSplit['moving'] ?? null;
         $timeWarehouseEntry = $singleSplit['warehouse_entry'] ?? null;
         $rawTime3 = ($mC && $mD) ? (int) abs($mD->diffInMinutes($mC)) : null;
@@ -984,6 +987,7 @@ class TripExcelExportService
             'time_loading' => $time1,
             'time_travel' => $time2,
             'time_moving' => $timeMoving,
+            'time_standard_moving' => $singleStandard,
             'time_warehouse_entry' => $timeWarehouseEntry,
             'time_unloading' => $time3,
             'time_waiting_22h' => $time4,
@@ -1126,7 +1130,9 @@ class TripExcelExportService
         if ($routeTravelBenchmarks !== []) {
             $timeMoving = $durations['time_moving'];
             $timeWarehouseEntry = $durations['time_warehouse_entry'];
+            $standardMoving = $durations['time_standard_moving'];
         } else {
+            $standardMoving = $standardTravelMinutes;
             $fallbackSplit = $actualTravel === null ? null : TravelTimeFormula::splitTravel($actualTravel, $standardTravelMinutes);
             $timeMoving = $fallbackSplit['moving'] ?? null;
             $timeWarehouseEntry = $fallbackSplit['warehouse_entry'] ?? null;
@@ -1135,9 +1141,8 @@ class TripExcelExportService
         $area = $this->resolveAreaLabel($order?->area ?? $trip->endLocation?->area ?? $trip->startLocation?->area);
 
         // Khu vực ASG (HHHK, 1 điểm trả): xe đứng chờ trong bãi ASG rồi mới chạy, nên phần vượt định mức
-        // tính là chờ lấy hàng (đóng hàng) thay vì vào kho; mốc di chuyển TB = đến − định mức. Tổng chuyến giữ nguyên.
+        // tính là chờ lấy hàng (đóng hàng) thay vì vào kho. Tổng chuyến giữ nguyên.
         // (chị Tốt chốt 11/12/2026)
-        $averageMovingAt = null;
         if ($area === 'ASG'
             && $order !== null && ! $order->isExternal() && $order->deliveryPoints->count() <= 1
             && $timeC !== null && $timeMoving !== null && ($timeWarehouseEntry ?? 0) > 0
@@ -1146,7 +1151,6 @@ class TripExcelExportService
             $durations['raw_time_loading'] = ($durations['raw_time_loading'] ?? 0) + $timeWarehouseEntry;
             $durations['time_travel'] = $timeMoving;
             $timeWarehouseEntry = 0;
-            $averageMovingAt = $timeC->copy()->second(0)->subMinutes($timeMoving);
         }
 
         $wholeTripWait = TripSwapTimelineService::driverWaitingMinutes(
@@ -1208,7 +1212,7 @@ class TripExcelExportService
             ...$durations,
             'time_moving' => $timeMoving,
             'time_warehouse_entry' => $timeWarehouseEntry,
-            'time_average_moving' => $averageMovingAt,
+            'time_standard_moving' => $standardMoving,
             'waiting_minutes' => $waitingMinutes,
             'waiting_detail' => $waitingDetail,
             'swap_gap_minutes' => (int) ($swapTimeline['total_gap_minutes'] ?? 0),
@@ -1379,13 +1383,9 @@ class TripExcelExportService
             ? ($data['time_moving'] !== null ? (int) $data['time_moving'] : null)
             : ($data['time_travel'] !== null ? (int) $data['time_travel'] : null);
 
-        // Cột H "TG di chuyển trung bình" — công thức ở TravelTimeFormula::standardArrival().
-        // ponytail: với đơn nhiều điểm trả dùng tổng TG di chuyển các chặng, chỉ là mốc ước lượng.
-        // Khu vực ASG: mốc đã tính sẵn = đến − định mức (xem formatTripSummaryRowData).
-        $averageArrival = filled($data['time_average_moving'] ?? null)
-            ? Carbon::parse($data['time_average_moving'])
-            : ($timeB ? TravelTimeFormula::standardArrival($timeB, $movingMinutes, $timeC) : null);
-        $sheet->setCellValue("H{$row}", $averageArrival ? $averageArrival->format('d/m/Y H:i') : '');
+        // Cột H "TG di chuyển trung bình (phút)" = định mức tuyến (route_travel_times); nhiều điểm trả = tổng định mức các chặng.
+        $standardMoving = $data['time_standard_moving'] ?? null;
+        $sheet->setCellValue("H{$row}", $this->formatDurationCell($standardMoving !== null ? (int) $standardMoving : null));
         $warehouseEntryMinutes = array_key_exists('time_warehouse_entry', $data)
             ? ($data['time_warehouse_entry'] !== null ? (int) $data['time_warehouse_entry'] : null)
             : ($data['time_travel'] !== null ? 0 : null);

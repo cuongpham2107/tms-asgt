@@ -176,7 +176,7 @@ test('it exports trip summary sheet with hhhk order details and journey', functi
     expect($sheet1->getCell('B5')->getValue())->toBe('ORD-HHHK-01');
     expect($sheet1->getCell('D5')->getValue())->toBe('20C04357');
     expect($sheet1->getCell('E5')->getValue())->toBe('ASG -> ALSC'); // Hành trình ghép
-    expect($sheet1->getCell('H5')->getValue())->toBe('10/09/2026 09:15'); // Không có định mức -> lấy mốc đến thực tế
+    expect($sheet1->getCell('H5')->getValue())->toBe(''); // Không có định mức tuyến -> để trống
     expect($sheet1->getCell('K5')->getValue())->toBe(30); // 8:45 - 8:15 = 30 phút
     expect($sheet1->getCell('L5')->getValue())->toBe(30); // 9:15 - 8:45 = 30 phút (không có định mức tuyến -> lấy thực tế)
     expect($sheet1->getCell('M5')->getValue())->toBe(0); // Thời gian vào kho = 0
@@ -243,11 +243,11 @@ function exportAsgYardWaitRow(string $areaCode): Worksheet
     return (new TripExcelExportService)->buildSpreadsheet(Trip::whereKey($trip->id))->getSheet(0);
 }
 
-test('asg area counts yard wait as loading and averages moving back from arrival', function () {
+test('asg area counts yard wait as loading time', function () {
     $sheet = exportAsgYardWaitRow('ASG');
 
     expect($sheet->getCell('G5')->getValue())->toBe('10/12/2026 20:48'); // giữ mốc xe chạy lái xe bấm
-    expect($sheet->getCell('H5')->getValue())->toBe('11/12/2026 04:03'); // đến 04:13 − định mức 10'
+    expect($sheet->getCell('H5')->getValue())->toBe(10); // định mức tuyến
     expect($sheet->getCell('K5')->getValue())->toBe(437); // 20:46 → 04:03
     expect($sheet->getCell('L5')->getValue())->toBe(10);
     expect($sheet->getCell('M5')->getValue())->toBe(0);
@@ -258,7 +258,7 @@ test('asg area counts yard wait as loading and averages moving back from arrival
 test('other areas keep counting time over the benchmark as warehouse entry', function () {
     $sheet = exportAsgYardWaitRow('NBA');
 
-    expect($sheet->getCell('H5')->getValue())->toBe('10/12/2026 20:58');
+    expect($sheet->getCell('H5')->getValue())->toBe(10);
     expect($sheet->getCell('K5')->getValue())->toBe(2);
     expect($sheet->getCell('L5')->getValue())->toBe(10);
     expect($sheet->getCell('M5')->getValue())->toBe(435);
@@ -625,7 +625,7 @@ test('it exports weight range order with multiple delivery notes as separate row
     expect((float) $sheet2->getCell('AA3')->getValue() + (float) $sheet2->getCell('AA4')->getValue())->toBe(4_745_867.0);
 });
 
-it('keeps the asg average moving time in local time on the statistics page', function () {
+it('shows the route benchmark minutes as average moving time on the statistics page', function () {
     exportAsgYardWaitRow('ASG');
 
     $rows = Livewire\Livewire::test(TripStatisticsReport::class, [
@@ -633,5 +633,5 @@ it('keeps the asg average moving time in local time on the statistics page', fun
         'endDate' => '2026-12-11',
     ])->instance()->getBaseFilteredRows();
 
-    expect($rows->firstWhere('code', 'ASG-5338')['time_average_moving'] ?? null)->toBe('2026-12-11 04:03:00');
+    expect($rows->firstWhere('code', 'ASG-5338')['time_standard_moving'] ?? null)->toBe(10);
 });
