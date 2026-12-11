@@ -431,3 +431,31 @@ test('complete action is visible only for open jobs and completes the job', func
     expect($open->fresh()->status)->toBe(MaintenanceJobStatus::Completed)
         ->and($open->fresh()->actual_cost)->toBe(1200000);
 });
+
+test('completing a scheduled job modal previews the next occurrence', function () {
+    $schedule = maintenanceService()->createScheduleWithFirstJob([
+        'vehicle_id' => $this->vehicle->id,
+        'name' => 'Bảo dưỡng định kỳ',
+        'job_type' => MaintenanceJobType::PeriodicMaintenance->value,
+        'trigger_type' => MaintenanceTriggerType::Both->value,
+        'km_interval' => 10000,
+        'date_interval_days' => 90,
+    ], [
+        'start_location_id' => $this->startLoc->id,
+        'end_location_id' => $this->workshop->id,
+        'first_planned_date' => today()->toDateString(),
+    ], $this->admin->id);
+
+    $job = $schedule->maintenanceJobs()->sole();
+
+    Livewire::test(ListVehicleMaintenanceJobs::class)
+        ->mountTableAction('complete_maintenance_job', $job)
+        ->assertHasNoTableActionErrors()
+        ->tap(function ($test) {
+            $schema = (fn () => $this->getMountedActionSchema())->call($test->instance());
+            $html = $schema->toHtml();
+
+            expect($html)->toContain('sẽ tự tạo công việc và chuyến BDSC')
+                ->toContain('~60.000 km');
+        });
+});

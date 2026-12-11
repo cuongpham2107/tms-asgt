@@ -33,8 +33,8 @@ class CompleteMaintenanceJobAction
                 'garage' => $record->garage,
             ])
             ->schema([
-                DatePicker::make('completed_at')->label('Ngày hoàn thành')->native(true)->required(),
-                TextInput::make('km_at_service')->label('Km lúc làm')->numeric()->required(),
+                DatePicker::make('completed_at')->label('Ngày hoàn thành')->native(true)->required()->live(onBlur: true),
+                TextInput::make('km_at_service')->label('Km lúc làm')->numeric()->required()->live(onBlur: true),
                 TextInput::make('actual_cost')->label('Chi phí thực tế')->mask(RawJs::make('$money($input)'))->stripCharacters(',')->numeric(),
                 TextInput::make('garage')->label('Garage'),
                 TextInput::make('technician')->label('Kỹ thuật viên'),
