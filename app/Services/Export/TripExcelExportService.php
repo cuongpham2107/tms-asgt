@@ -1315,11 +1315,15 @@ class TripExcelExportService
             }
 
             $tripKmData = $kmDataByTrip[$tripId];
+            $runs = TripKmSplitService::driverRuns($trip, $tripKmData);
             $splits = [];
 
-            foreach ($timeline['drivers'] as $driverInfo) {
+            foreach ($timeline['drivers'] as $idx => $driverInfo) {
                 $driverId = $driverInfo['driver_id'];
-                $km = TripKmSplitService::driverKm($trip, $driverId, $tripKmData);
+                // Km theo đúng lượt cầm lái (A → B → A: hai lượt của A tách riêng).
+                $km = ($runs[$idx]['driver_id'] ?? null) === $driverId
+                    ? $runs[$idx]
+                    : TripKmSplitService::driverKm($trip, $driverId, $tripKmData);
                 $splits[] = [
                     'driver_id' => $driverId,
                     'driver_name' => trim((string) ($driverNames->get($driverId) ?? '')),

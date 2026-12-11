@@ -245,19 +245,13 @@ class TripKmSplitService
             ];
         }
 
-        $loadedRanges = self::loadedRanges($trip, $data);
         $totalKm = 0.0;
         $loadedKm = 0.0;
 
-        foreach ($segments as [$segStart, $segEnd, $segShiftId, $segDriverId]) {
-            if ((int) $segDriverId !== $driverId) {
-                continue;
-            }
-
-            $totalKm += max(0.0, (float) $segEnd - (float) $segStart);
-
-            foreach ($loadedRanges as [$loadStart, $loadEnd]) {
-                $loadedKm += max(0.0, min((float) $segEnd, (float) $loadEnd) - max((float) $segStart, (float) $loadStart));
+        foreach (self::driverRuns($trip, $data) as $run) {
+            if ($run['driver_id'] === $driverId) {
+                $totalKm += $run['total_km'];
+                $loadedKm += $run['total_km_loaded'];
             }
         }
 
@@ -266,6 +260,44 @@ class TripKmSplitService
             'total_km_loaded' => $loadedKm,
             'total_km_empty' => max(0.0, $totalKm - $loadedKm),
         ];
+    }
+
+    /**
+     * Các lượt cầm lái theo thứ tự: đoạn liền nhau cùng tài xế gộp làm một, đoạn không rõ tài xế bỏ qua.
+     * Đảo lái qua lại (A → B → A) cho 3 lượt, mỗi lượt có km riêng.
+     *
+     * @return list<array{driver_id: int, total_km: float, total_km_loaded: float, total_km_empty: float}>
+     */
+    public static function driverRuns(Trip $trip, ?TripKmData $data = null): array
+    {
+        $data ??= TripKmData::forTrip($trip);
+        $loadedRanges = self::loadedRanges($trip, $data);
+        $runs = [];
+
+        foreach (self::segments($trip, $data) as [$segStart, $segEnd, , $segDriverId]) {
+            if ($segDriverId === null) {
+                continue;
+            }
+
+            $totalKm = max(0.0, (float) $segEnd - (float) $segStart);
+            $loadedKm = 0.0;
+            foreach ($loadedRanges as [$loadStart, $loadEnd]) {
+                $loadedKm += max(0.0, min((float) $segEnd, (float) $loadEnd) - max((float) $segStart, (float) $loadStart));
+            }
+
+            $last = array_key_last($runs);
+            if ($last !== null && $runs[$last]['driver_id'] === (int) $segDriverId) {
+                $runs[$last]['total_km'] += $totalKm;
+                $runs[$last]['total_km_loaded'] += $loadedKm;
+            } else {
+                $runs[] = ['driver_id' => (int) $segDriverId, 'total_km' => $totalKm, 'total_km_loaded' => $loadedKm];
+            }
+        }
+
+        return array_map(fn (array $run): array => [
+            ...$run,
+            'total_km_empty' => max(0.0, $run['total_km'] - $run['total_km_loaded']),
+        ], $runs);
     }
 
     /**

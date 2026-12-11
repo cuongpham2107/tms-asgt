@@ -77,14 +77,15 @@ class TripSwapTimelineService
                 continue;
             }
 
+            // Thứ tự lượt cầm lái; chỉ gộp đoạn liền nhau cùng tài xế để A → B → A vẫn là 3 lượt.
             $driverIds = [];
             foreach ($segments as [, , , $driverId]) {
-                if ($driverId !== null && ! in_array((int) $driverId, $driverIds, true)) {
+                if ($driverId !== null && end($driverIds) !== (int) $driverId) {
                     $driverIds[] = (int) $driverId;
                 }
             }
 
-            if (count($driverIds) < 2) {
+            if (count(array_unique($driverIds)) < 2) {
                 continue;
             }
 

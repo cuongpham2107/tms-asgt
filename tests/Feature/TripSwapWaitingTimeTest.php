@@ -639,3 +639,72 @@ test('multi-point order splits travel column L and warehouse entry column M leg-
         ->and($sheet->getCell('P5')->getValue())->toBe(362)
         ->and($sheet->getCell('AE5')->getValue())->toBe(362);
 });
+
+test('swap back to the first driver keeps three driver segments with their own waiting time and km', function () {
+    // Chung → Vinh → Chung (như ASG-5051): lần trả lại cho tài xế đầu không được gộp vào đoạn của Vinh.
+    $d1 = User::factory()->create(['name' => 'Lái Một']);
+    $d2 = User::factory()->create(['name' => 'Lái Hai']);
+
+    $s1 = DriverShift::create(['driver_id' => $d1->id, 'shift_type' => ShiftType::Full, 'start_time' => Carbon::parse('2026-11-28 20:00:00'), 'end_time' => Carbon::parse('2026-11-29 09:10:00')]);
+    $s2 = DriverShift::create(['driver_id' => $d2->id, 'shift_type' => ShiftType::Full, 'start_time' => Carbon::parse('2026-11-29 08:00:00'), 'end_time' => Carbon::parse('2026-11-29 18:00:00')]);
+    $s3 = DriverShift::create(['driver_id' => $d1->id, 'shift_type' => ShiftType::Full, 'start_time' => Carbon::parse('2026-11-29 10:50:00'), 'end_time' => Carbon::parse('2026-11-29 18:00:00')]);
+
+    $trip = Trip::create([
+        'trip_code' => 'CD-ABA',
+        'vehicle_id' => $this->vehicle->id,
+        'driver_id' => $d1->id,
+        'shift_id' => $s3->id,
+        'status' => TripStatus::Completed,
+        'started_at' => Carbon::parse('2026-11-29 08:00:00'),
+        'completed_at' => Carbon::parse('2026-11-29 12:25:00'),
+        'start_km' => 2000,
+        'end_km' => 2050,
+        'total_km' => 50,
+        'total_km_loaded' => 45,
+        'total_km_empty' => 5,
+    ]);
+
+    $order = Order::create([
+        'order_code' => 'ASG-ABA',
+        'type' => OrderType::Hhhk,
+        'area_id' => $this->area->id,
+        'customer_id' => $this->customer->id,
+        'trip_id' => $trip->id,
+        'pickup_location_id' => $this->pickup->id,
+        'status' => OrderStatus::Completed,
+        'created_by' => $this->admin->id,
+    ]);
+
+    $dp = OrderDeliveryPoint::create(['order_id' => $order->id, 'location_id' => $this->delivery->id, 'sequence' => 1, 'status' => OrderDeliveryPointStatus::Delivered]);
+
+    $cp = fn (User $driver, DriverShift $shift, CheckpointType $type, float $km, string $at, bool $atDelivery = false): TripCheckpoint => TripCheckpoint::create([
+        'trip_id' => $trip->id, 'order_id' => $order->id, 'delivery_point_id' => $atDelivery ? $dp->id : null,
+        'driver_id' => $driver->id, 'shift_id' => $shift->id, 'checkpoint_type' => $type, 'km_reading' => $km, 'occurred_at' => Carbon::parse($at),
+    ]);
+
+    $cp($d1, $s1, CheckpointType::Started, 2000, '2026-11-29 08:00:00');
+    $cp($d1, $s1, CheckpointType::ArrivedPickup, 2000, '2026-11-29 08:00:00');
+    $cp($d1, $s1, CheckpointType::LeftPickup, 2000, '2026-11-29 08:30:00');
+    $sw1 = $cp($d1, $s1, CheckpointType::DriverSwap, 2020, '2026-11-29 09:00:00');
+    DriverSwap::create(['trip_id' => $trip->id, 'from_driver_id' => $d1->id, 'to_driver_id' => $d2->id, 'from_shift_id' => $s1->id, 'to_shift_id' => $s2->id, 'checkpoint_id' => $sw1->id, 'handover_km' => 2020, 'reason' => DriverSwapReason::CargoNotUnloaded, 'created_by' => $this->admin->id]);
+    $cp($d2, $s2, CheckpointType::ArrivedDelivery, 2045, '2026-11-29 10:30:00', true);
+    $sw2 = $cp($d2, $s2, CheckpointType::DriverSwap, 2045, '2026-11-29 11:00:00');
+    DriverSwap::create(['trip_id' => $trip->id, 'from_driver_id' => $d2->id, 'to_driver_id' => $d1->id, 'from_shift_id' => $s2->id, 'to_shift_id' => $s3->id, 'checkpoint_id' => $sw2->id, 'handover_km' => 2045, 'reason' => DriverSwapReason::CargoNotUnloaded, 'created_by' => $this->admin->id]);
+    $cp($d1, $s3, CheckpointType::Completed, 2045, '2026-11-29 12:15:00', true);
+    $cp($d1, $s3, CheckpointType::End, 2050, '2026-11-29 12:25:00', true);
+
+    $sheet = app(TripExcelExportService::class)->buildSpreadsheet(collect([loadTripForExport($trip)]))->getSheet(0);
+
+    expect($sheet->getCell('AB5')->getValue())->toBe('Lái Một')
+        ->and($sheet->getCell('AC5')->getValue())->toEqual(20.0)
+        ->and($sheet->getCell('AE5')->getValue())->toBe(60)
+        ->and($sheet->getCell('AH5')->getValue())->toBe('Lái Hai')
+        ->and($sheet->getCell('AI5')->getValue())->toEqual(25.0)
+        ->and($sheet->getCell('AL5')->getValue())->toBe('29/11/2026 11:00')
+        ->and($sheet->getCell('AM5')->getValue())->toBe(120) // di chuyển 09:00–10:30 + hạ 10:30–11:00
+        ->and($sheet->getCell('AO5')->getValue())->toBe('Lái Một')
+        ->and($sheet->getCell('AP5')->getValue())->toEqual(0.0)
+        ->and($sheet->getCell('AQ5')->getValue())->toEqual(5.0)
+        ->and($sheet->getCell('AR5')->getValue())->toBe('29/11/2026 11:00')
+        ->and($sheet->getCell('AT5')->getValue())->toBe(75);
+});
