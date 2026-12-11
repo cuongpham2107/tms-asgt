@@ -34,32 +34,4 @@ enum MaintenanceJobType: string implements HasColor, HasLabel
             self::Insurance => 'success',
         };
     }
-
-    /**
-     * Loại hình chuyến BDSC tương ứng; null = việc giấy tờ, không cần đưa xe đi.
-     */
-    public function tripMaintenanceType(): ?MaintenanceType
-    {
-        return match ($this) {
-            self::PeriodicMaintenance => MaintenanceType::Maintenance,
-            self::Repair => MaintenanceType::Repair,
-            self::Inspection => MaintenanceType::Inspection,
-            self::Registration, self::Insurance => null,
-        };
-    }
-
-    /**
-     * @return array<string, string>
-     */
-    public static function tripOptions(): array
-    {
-        $options = [];
-        foreach (self::cases() as $case) {
-            if ($case->tripMaintenanceType() !== null) {
-                $options[$case->value] = $case->getLabel();
-            }
-        }
-
-        return $options;
-    }
 }

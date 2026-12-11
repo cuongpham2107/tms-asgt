@@ -305,7 +305,6 @@ class Trip extends Model
     public function scopeBdscPlan(Builder $query): void
     {
         $query->where('is_bdsc', true)
-            ->whereNull('driver_id')
             ->where('status', TripStatus::Pending->value);
     }
 

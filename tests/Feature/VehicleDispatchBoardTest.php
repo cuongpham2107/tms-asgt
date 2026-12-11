@@ -21,6 +21,7 @@ use App\Models\Customer;
 use App\Models\DriverShift;
 use App\Models\Location;
 use App\Models\Order;
+use App\Models\OrderDeliveryPoint;
 use App\Models\Trip;
 use App\Models\TripCheckpoint;
 use App\Models\TripKmReport;
@@ -896,6 +897,33 @@ test('vehicle dispatch board distinguishes idle vehicle and pending trip with di
     expect(VehicleDispatchBoard::getTripStatusLabel($pendingVehicle))->toBe('Chờ chạy')
         ->and(VehicleDispatchBoard::getTripStatusBadgeClass($pendingVehicle))->toContain('bg-indigo-600', 'text-white', 'font-semibold')
         ->and(TripStatus::Pending->getColor())->toBe('purple');
+});
+
+test('pending trip keeps Kế hoạch label until its planned loading time passes', function () {
+    $this->travelTo(Carbon::parse('2026-12-11 10:00:00'));
+
+    $vehicle = Vehicle::factory()->create(['type' => VehicleOwnerType::Company, 'status' => VehicleStatus::On, 'is_active' => true]);
+    $trip = Trip::factory()->create(['vehicle_id' => $vehicle->id, 'status' => TripStatus::Pending]);
+    Order::create([
+        'order_code' => 'ORD-PLANNED-01',
+        'created_by' => User::factory()->create()->id,
+        'trip_id' => $trip->id,
+        'customer_id' => Customer::create(['code' => 'CUST-PLAN', 'name' => 'Khách kế hoạch', 'is_active' => true])->id,
+        'area_id' => Area::create(['code' => 'AREA-PLAN', 'name' => 'Khu vực kế hoạch'])->id,
+        'type' => OrderType::Hhhk,
+        'status' => OrderStatus::Sent,
+        'planned_loading_at' => Carbon::parse('2026-12-11 13:00:00'),
+    ]);
+
+    $vehicle->load('trips.orders');
+
+    expect(VehicleDispatchBoard::getTripStatusLabel($vehicle))->toBe('Kế hoạch')
+        ->and(VehicleDispatchBoard::getTripStatusBadgeClass($vehicle))->toContain('bg-red-600');
+
+    $this->travelTo(Carbon::parse('2026-12-11 13:05:00'));
+    $vehicle->refresh()->load('trips.orders');
+
+    expect(VehicleDispatchBoard::getTripStatusLabel($vehicle))->toBe('Chờ chạy');
 });
 
 test('vehicle trip modal displays pending trips and prioritizes in-progress over pending over completed', function () {

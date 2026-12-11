@@ -83,8 +83,8 @@ test('bdsc seeder seeds 12 workshops/inspection stations and excludes them from 
         ->and($bdscOptions)->toHaveKey($this->workshop->id);
 
     $startOptions = CreatesOrderTransportCards::getBdscStartLocationOptions();
-    expect($startOptions)->toHaveCount(3)
-        ->and($startOptions)->toHaveKey($this->startLoc->id);
+    expect(array_key_first($startOptions))->toBe($this->startLoc->id)
+        ->and($startOptions)->toHaveKey($this->workshop->id);
 });
 
 test('creating bdsc trip without driver goes to bdsc plan and does not hijack vehicle active trip', function () {
@@ -126,7 +126,8 @@ test('assigning driver from bdsc plan shows BDSC on dispatch board and returns t
 
     $trip->refresh();
     expect($trip->driver_id)->toBe($this->driverA->id)
-        ->and(Trip::query()->bdscPlan()->whereKey($trip->id)->exists())->toBeFalse();
+        // Đã gán lái nhưng chưa bắt đầu: vẫn nằm ở Kế hoạch BDSC.
+        ->and(Trip::query()->bdscPlan()->whereKey($trip->id)->exists())->toBeTrue();
 
     $vehicle = $this->vehicle->fresh();
     expect($vehicle->active_trip?->id)->toBe($trip->id)

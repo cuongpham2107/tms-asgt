@@ -29,7 +29,6 @@ class VehicleMaintenanceJob extends Model
         'notes',
         'status',
         'completed_at',
-        'schedule_id',
         'created_by',
     ];
 
@@ -51,11 +50,6 @@ class VehicleMaintenanceJob extends Model
     public function vehicle(): BelongsTo
     {
         return $this->belongsTo(Vehicle::class);
-    }
-
-    public function schedule(): BelongsTo
-    {
-        return $this->belongsTo(VehicleMaintenanceSchedule::class);
     }
 
     public function createdBy(): BelongsTo

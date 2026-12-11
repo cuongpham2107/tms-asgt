@@ -12,6 +12,8 @@ use App\Filament\Resources\Orders\Actions\Concerns\CreatesOrderTransportCards;
 use App\Models\DriverShift;
 use App\Models\Trip;
 use App\Models\Vehicle;
+use App\Models\VehicleMaintenanceJob;
+use App\Services\Maintenance\MaintenanceWorkflowService;
 use App\Services\Notification\DriverNotificationService;
 use Filament\Actions\Action;
 use Filament\Forms\Components\DateTimePicker;
@@ -42,7 +44,9 @@ class CreateBdscTripAction extends CreatesOrderTransportCards
                 ->options(fn (): array => self::getBdscStartLocationOptions())
                 ->searchable()
                 ->native(false)
-                ->required(),
+                ->required()
+                ->createOptionForm(fn (Schema $schema): array => LocationForm::configure($schema)->getComponents())
+                ->createOptionUsing(fn (array $data, Schema $schema): int => LocationForm::createFromOptionForm($data, $schema)),
             Select::make('end_location_id')
                 ->label('Điểm đến (Xưởng / Đăng kiểm)')
                 ->options(fn (): array => self::getBdscLocationOptions())
@@ -64,20 +68,56 @@ class CreateBdscTripAction extends CreatesOrderTransportCards
     }
 
     /**
+     * Loại hình, tuyến, giờ dự kiến, ghi chú: dùng chung cho form tạo và form sửa chuyến BDSC.
+     *
+     * @return array<int, mixed>
+     */
+    public static function bdscInfoFields(): array
+    {
+        return [
+            ToggleButtons::make('maintenance_types')
+                ->label('Loại hình BDSC')
+                ->options(MaintenanceType::class)
+                ->multiple()
+                ->inline()
+                ->required()
+                ->columnSpanFull(),
+            ...self::bdscLocationFields(),
+            DateTimePicker::make('planned_at')
+                ->label('Thời gian dự kiến')
+                ->seconds(false)
+                ->native(true)
+                ->default(now())
+                ->prefixIcon(Heroicon::OutlinedCalendarDays)
+                ->columnSpanFull(),
+            Textarea::make('note')
+                ->label('Ghi chú nội dung BDSC')
+                ->placeholder('Dán / nhập nội dung hạng mục bảo dưỡng, sửa chữa, đăng kiểm...')
+                ->rows(4)
+                ->columnSpanFull(),
+        ];
+    }
+
+    public static function bdscVehicleField(): VehiclePicker
+    {
+        return VehiclePicker::make('vehicle_id')
+            ->label('Phương tiện')
+            ->live()
+            ->afterStateUpdated(fn (Set $set, $state) => self::handleVehicleStateUpdated($set, $state))
+            ->cards(fn (): array => self::resolveBdscVehicleCards())
+            ->searchPlaceholder('Tìm biển số, loại xe...')
+            ->required();
+    }
+
+    /**
      * @return array<int, VehiclePicker|DriverPicker>
      */
     public static function bdscAssignmentFields(): array
     {
         return [
-            VehiclePicker::make('vehicle_id')
-                ->label('Phương tiện')
-                ->live()
-                ->afterStateUpdated(fn (Set $set, $state) => self::handleVehicleStateUpdated($set, $state))
-                ->cards(fn (): array => self::resolveBdscVehicleCards())
-                ->searchPlaceholder('Tìm biển số, loại xe...')
-                ->required(),
+            self::bdscVehicleField(),
             DriverPicker::make('driver_id')
-                ->label('Lái xe (có thể bỏ trống để đưa vào Kế hoạch BDSC)')
+                ->label('Lái xe (bấm lại để bỏ chọn; chưa biết ai đi thì bấm Lưu kế hoạch)')
                 ->live()
                 ->afterStateUpdated(fn (Set $set, $state) => self::handleDriverStateUpdated($set, $state))
                 ->cards(fn (): array => self::resolveDriverCards())
@@ -86,6 +126,10 @@ class CreateBdscTripAction extends CreatesOrderTransportCards
         ];
     }
 
+    /**
+     * Một nút tạo duy nhất: luôn tạo Công việc bảo dưỡng kèm chuyến BDSC.
+     * "Lưu kế hoạch" lưu chuyến chưa gán lái (bỏ qua lái đã chọn); "Gán và gửi lệnh" bắt buộc chọn lái và gửi xuống app.
+     */
     public static function make(string $name = 'create_bdsc_trip_action'): Action
     {
         return Action::make($name)
@@ -93,12 +137,19 @@ class CreateBdscTripAction extends CreatesOrderTransportCards
             ->size('lg')
             ->icon('heroicon-o-wrench-screwdriver')
             ->color('warning')
-            ->authorize(fn (): bool => auth()->user()?->can('create', Trip::class) ?? false)
-            ->modalSubmitAction(fn (Action $action): Action => $action->label('Lưu chuyến BDSC')->icon('heroicon-o-paper-airplane'))
+            ->authorize(fn (): bool => (auth()->user()?->can('create', Trip::class) ?? false)
+                && (auth()->user()?->can('create', VehicleMaintenanceJob::class) ?? false))
+            ->modalSubmitAction(fn (Action $action): Action => $action->label('Gán và gửi lệnh')->icon('heroicon-o-paper-airplane'))
+            ->extraModalFooterActions(fn (Action $action): array => [
+                $action->makeModalSubmitAction('saveBdscPlan', arguments: ['plan' => true])
+                    ->label('Lưu kế hoạch (chưa gán lái)')
+                    ->icon('heroicon-o-bookmark')
+                    ->color('gray'),
+            ])
             ->modal()
             ->modalWidth(Width::MaxContent)
             ->modalHeading('Tạo chuyến đi bảo dưỡng / sửa chữa')
-            ->modalDescription('Tạo chuyến BDSC. Nếu chưa gán lái xe, xe sẽ nằm ở sheet Kế hoạch BDSC trên Bảng kiểm soát.')
+            ->modalDescription('Tạo công việc bảo dưỡng kèm chuyến BDSC. Lưu kế hoạch thì xe nằm ở sheet Kế hoạch BDSC chờ ca trực gán lái.')
             ->stickyModalFooter()
             ->schema([
                 Tabs::make('Tabs')
@@ -106,51 +157,37 @@ class CreateBdscTripAction extends CreatesOrderTransportCards
                         Tab::make('Thông tin BDSC')
                             ->icon('heroicon-o-wrench-screwdriver')
                             ->columns(['default' => 1, 'md' => 2])
-                            ->schema([
-                                ToggleButtons::make('maintenance_types')
-                                    ->label('Loại hình BDSC')
-                                    ->options(MaintenanceType::class)
-                                    ->multiple()
-                                    ->inline()
-                                    ->required()
-                                    ->columnSpanFull(),
-                                ...self::bdscLocationFields(),
-                                DateTimePicker::make('planned_at')
-                                    ->label('Thời gian dự kiến')
-                                    ->seconds(false)
-                                    ->native(true)
-                                    ->default(now())
-                                    ->prefixIcon(Heroicon::OutlinedCalendarDays)
-                                    ->columnSpanFull(),
-                                Textarea::make('note')
-                                    ->label('Ghi chú nội dung BDSC')
-                                    ->placeholder('Dán / nhập nội dung hạng mục bảo dưỡng, sửa chữa, đăng kiểm...')
-                                    ->rows(4)
-                                    ->columnSpanFull(),
-                            ]),
+                            ->schema(self::bdscInfoFields()),
                         Tab::make('Phân xe và lái xe')
                             ->icon('heroicon-o-truck')
                             ->columns(['default' => 1, 'md' => 2])
                             ->schema(self::bdscAssignmentFields()),
                     ]),
             ])
-            ->action(function (array $data): void {
-                try {
-                    $trip = self::createBdscTrip($data, auth()->id());
+            ->action(function (array $data, array $arguments, Action $action): void {
+                $isPlan = (bool) ($arguments['plan'] ?? false);
 
-                    if ($trip->driver_id !== null) {
-                        Notification::make()
-                            ->title('Đã tạo và gửi chuyến BDSC')
-                            ->body("Chuyến BDSC #{$trip->trip_code} đã được gửi tới lái xe.")
-                            ->success()
-                            ->send();
-                    } else {
-                        Notification::make()
-                            ->title('Đã lưu Kế hoạch BDSC')
-                            ->body("Chuyến BDSC #{$trip->trip_code} đã được đưa vào sheet Kế hoạch BDSC để ca trực gán lái.")
-                            ->success()
-                            ->send();
-                    }
+                if ($isPlan) {
+                    $data['driver_id'] = null;
+                } elseif (blank($data['driver_id'] ?? null)) {
+                    Notification::make()
+                        ->title('Chưa chọn lái xe')
+                        ->body('Chọn lái xe để gửi lệnh, hoặc bấm "Lưu kế hoạch" nếu chưa biết ai đi.')
+                        ->warning()
+                        ->send();
+                    $action->halt();
+                }
+
+                try {
+                    $trip = app(MaintenanceWorkflowService::class)->createJobWithTrip($data, (int) auth()->id());
+
+                    Notification::make()
+                        ->title($isPlan ? 'Đã lưu Kế hoạch BDSC' : 'Đã tạo và gửi chuyến BDSC')
+                        ->body($isPlan
+                            ? "Chuyến BDSC #{$trip->trip_code} đã được đưa vào sheet Kế hoạch BDSC để ca trực gán lái."
+                            : "Chuyến BDSC #{$trip->trip_code} đã được gửi tới lái xe.")
+                        ->success()
+                        ->send();
                 } catch (Throwable $e) {
                     Notification::make()
                         ->title('Lỗi khi tạo chuyến BDSC')

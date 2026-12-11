@@ -294,11 +294,6 @@ class Vehicle extends Model
         return $this->hasMany(VehicleMaintenanceJob::class);
     }
 
-    public function maintenanceSchedules(): HasMany
-    {
-        return $this->hasMany(VehicleMaintenanceSchedule::class);
-    }
-
     public function latestMaintenance(): HasOne
     {
         return $this->hasOne(VehicleMaintenanceJob::class)

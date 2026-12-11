@@ -317,11 +317,6 @@ class User extends Authenticatable implements FilamentUser
         return $this->hasMany(VehicleMaintenanceJob::class, 'created_by');
     }
 
-    public function maintenanceSchedules(): HasMany
-    {
-        return $this->hasMany(VehicleMaintenanceSchedule::class, 'created_by');
-    }
-
     public function driverSwapsFrom(): HasMany
     {
         return $this->hasMany(DriverSwap::class, 'from_driver_id');

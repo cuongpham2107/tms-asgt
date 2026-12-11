@@ -16,8 +16,6 @@ use App\Filament\Forms\Components\DriverPicker;
 use App\Filament\Resources\Orders\Actions\AssignTransportAction;
 use App\Filament\Resources\Orders\Actions\Concerns\CreatesOrderTransportCards;
 use App\Filament\Resources\Trips\Actions\CreateBdscTripAction;
-use App\Filament\Resources\Trips\Actions\CreateMaintenanceJobAction;
-use App\Filament\Resources\Trips\Actions\CreateMaintenanceScheduleAction;
 use App\Filament\Resources\Trips\Actions\EditTripAction;
 use App\Filament\Resources\Trips\Actions\ReassignDriverAction;
 use App\Filament\Resources\Trips\Actions\ResolveKmReportAction;
@@ -28,6 +26,7 @@ use App\Models\Order;
 use App\Models\Trip;
 use App\Models\User;
 use App\Models\Vehicle;
+use App\Services\Maintenance\MaintenanceWorkflowService;
 use App\Services\Notification\DriverNotificationService;
 use App\Services\Shift\ShiftScheduleService;
 use BackedEnum;
@@ -37,6 +36,8 @@ use Filament\Actions\Action;
 use Filament\Forms\Components\Placeholder;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
+use Filament\Schemas\Components\Grid;
+use Filament\Support\Enums\Width;
 use Filament\Tables\Concerns\InteractsWithTable;
 use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Table;
@@ -302,30 +303,60 @@ class VehicleDispatchBoard extends Page implements HasTable
             ->after(fn () => $this->dataVersion++);
     }
 
-    public function openCreateMaintenanceJob(): void
+    /**
+     * Tab Kế hoạch BDSC: bấm biển số để sửa chuyến BDSC chưa bắt đầu.
+     */
+    public function openEditBdscTrip(int $tripId): void
     {
-        $this->mountAction('create_maintenance_job');
+        $this->mountAction('edit_bdsc_trip', ['trip' => $tripId]);
     }
 
-    public function create_maintenance_jobAction(): Action
+    public function edit_bdsc_tripAction(): Action
     {
-        return CreateMaintenanceJobAction::make('create_maintenance_job')
-            ->after(fn () => $this->dataVersion++);
-    }
+        return Action::make('edit_bdsc_trip')
+            ->authorize(fn (): bool => auth()->user()?->can('Update:Trip') ?? false)
+            ->record(fn (array $arguments = []): ?Trip => isset($arguments['trip']) ? Trip::query()->bdscPlan()->find($arguments['trip']) : null)
+            ->modalHeading(fn (?Trip $record): string => 'Sửa chuyến BDSC — '.($record?->trip_code ?? ''))
+            ->modalWidth(Width::MaxContent)
+            ->modalSubmitActionLabel('Lưu thay đổi')
+            ->stickyModalFooter()
+            ->fillForm(fn (?Trip $record): array => [
+                'maintenance_types' => $record?->maintenance_types ?? [],
+                'start_location_id' => $record?->start_location_id,
+                'end_location_id' => $record?->end_location_id,
+                'planned_at' => $record?->planned_at,
+                'note' => $record?->note,
+                'vehicle_id' => $record?->vehicle_id,
+            ])
+            ->schema([
+                Grid::make(['default' => 1, 'md' => 2])->schema([
+                    ...CreateBdscTripAction::bdscInfoFields(),
+                    CreateBdscTripAction::bdscVehicleField()->columnSpanFull(),
+                ]),
+            ])
+            ->action(function (?Trip $record, array $data): void {
+                if (! $record) {
+                    return;
+                }
 
-    public function openCreateMaintenanceSchedule(): void
-    {
-        $this->mountAction('create_maintenance_schedule');
-    }
+                try {
+                    app(MaintenanceWorkflowService::class)->updatePlannedTrip($record, $data);
+                } catch (\Throwable $e) {
+                    Notification::make()->danger()->title('Lỗi khi sửa chuyến BDSC')->body($e->getMessage())->send();
 
-    public function create_maintenance_scheduleAction(): Action
-    {
-        return CreateMaintenanceScheduleAction::make('create_maintenance_schedule')
-            ->after(fn () => $this->dataVersion++);
+                    return;
+                }
+
+                CreatesOrderTransportCards::clearTransportCardsCache();
+                $this->flushCachedTableRecords();
+                $this->dataVersion++;
+
+                Notification::make()->success()->title('Đã cập nhật chuyến BDSC')->body("Chuyến #{$record->trip_code}.")->send();
+            });
     }
 
     /**
-     * Tab Kế hoạch BDSC: bấm "Gán lái" cho chuyến BDSC chưa có tài xế.
+     * Tab Kế hoạch BDSC: bấm "Gán lái" / "Đổi lái" cho chuyến BDSC chưa bắt đầu.
      */
     public function openAssignBdscDriver(int $tripId): void
     {
@@ -339,7 +370,8 @@ class VehicleDispatchBoard extends Page implements HasTable
             ->icon('heroicon-o-user-plus')
             ->color('primary')
             ->authorize(fn (): bool => auth()->user()?->can('Update:Trip') ?? false)
-            ->record(fn (array $arguments = []): ?Trip => isset($arguments['trip']) ? Trip::with(['vehicle', 'startLocation', 'endLocation'])->find($arguments['trip']) : null)
+            ->record(fn (array $arguments = []): ?Trip => isset($arguments['trip']) ? Trip::query()->bdscPlan()->with(['vehicle', 'startLocation', 'endLocation'])->find($arguments['trip']) : null)
+            ->fillForm(fn (?Trip $record): array => ['driver_id' => $record?->driver_id])
             ->modal()
             ->modalHeading(fn (?Trip $record): string => 'Gán lái xe đi BDSC — '.($record?->vehicle?->plate_number ?? $record?->trip_code ?? ''))
             ->modalDescription('Chọn lái xe để đưa xe ra xưởng / trạm đăng kiểm. Chuyến sẽ được gửi ngay xuống App tài xế.')
@@ -418,7 +450,7 @@ class VehicleDispatchBoard extends Page implements HasTable
     }
 
     /**
-     * Tab Kế hoạch BDSC: huỷ một chuyến kế hoạch chưa gán lái.
+     * Tab Kế hoạch BDSC: huỷ một chuyến kế hoạch chưa bắt đầu (kể cả đã gán lái).
      */
     public function cancelBdscPlan(int $tripId): void
     {
@@ -459,7 +491,7 @@ class VehicleDispatchBoard extends Page implements HasTable
     {
         return Trip::query()
             ->bdscPlan()
-            ->with(['vehicle', 'startLocation', 'endLocation', 'createdBy', 'maintenanceJob.schedule'])
+            ->with(['vehicle', 'startLocation', 'endLocation', 'createdBy', 'driver', 'maintenanceJob'])
             ->orderByRaw('COALESCE(planned_at, created_at) ASC')
             ->orderBy('id')
             ->get();
@@ -969,6 +1001,10 @@ class VehicleDispatchBoard extends Page implements HasTable
             return 'Sẵn sàng';
         }
 
+        if (self::isPlannedPendingTrip($record)) {
+            return 'Kế hoạch';
+        }
+
         if ($activeTrip->status instanceof TripStatus) {
             return $activeTrip->status->getLabel();
         }
@@ -994,6 +1030,7 @@ class VehicleDispatchBoard extends Page implements HasTable
             'Đảo lái BDSC' => 1,
             'Sẵn sàng' => 3,
             'Chờ chạy' => 4,
+            'Kế hoạch' => 4,
             'Đã bắt đầu' => 5,
             'Đến lấy hàng' => 6,
             'Đi giao hàng' => 7,
@@ -1052,6 +1089,10 @@ class VehicleDispatchBoard extends Page implements HasTable
 
         if (! $activeTrip->isPaused() && self::isDeliveredAwaitingEnd($activeTrip)) {
             return 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300 font-bold';
+        }
+
+        if (! $activeTrip->isPaused() && self::isPlannedPendingTrip($record)) {
+            return 'bg-red-600 text-white font-bold';
         }
 
         return self::resolveTripStatusBadgeClass($activeTrip);
@@ -1173,6 +1214,23 @@ class VehicleDispatchBoard extends Page implements HasTable
     public static function getPlannedLoadingTimestamp(Vehicle $record): ?int
     {
         return self::earliestPlannedLoadingAt($record)?->getTimestamp();
+    }
+
+    /**
+     * Chuyến đã gán lái, xe nhưng chưa bắt đầu và giờ đóng hàng dự kiến còn ở phía trước: vẫn là kế hoạch,
+     * giữ nhãn "Kế hoạch" như ở tab Kế hoạch để điều hành biết.
+     */
+    public static function isPlannedPendingTrip(Vehicle $record): bool
+    {
+        $activeTrip = $record->active_trip;
+
+        if ($activeTrip === null || $activeTrip->is_bdsc || $activeTrip->status !== TripStatus::Pending) {
+            return false;
+        }
+
+        $plannedLoadingAt = self::earliestPlannedLoadingAt($record);
+
+        return $plannedLoadingAt !== null && Carbon::parse($plannedLoadingAt)->isFuture();
     }
 
     private static function earliestPlannedLoadingAt(Vehicle $record): mixed

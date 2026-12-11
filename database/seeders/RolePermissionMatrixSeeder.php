@@ -319,7 +319,6 @@ class RolePermissionMatrixSeeder extends Seeder
             static::resourcePermissions([
                 'VehicleDocument',
                 'VehicleMaintenanceJob',
-                'VehicleMaintenanceSchedule',
             ], $level),
             [
                 'View:FleetComplianceAlertWidget',

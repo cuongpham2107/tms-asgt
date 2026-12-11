@@ -28,4 +28,16 @@ enum MaintenanceType: string implements HasColor, HasLabel
             self::Inspection => 'primary',
         };
     }
+
+    /**
+     * Loại Công việc bảo dưỡng tạo kèm chuyến BDSC.
+     */
+    public function jobType(): MaintenanceJobType
+    {
+        return match ($this) {
+            self::Maintenance => MaintenanceJobType::PeriodicMaintenance,
+            self::Repair => MaintenanceJobType::Repair,
+            self::Inspection => MaintenanceJobType::Inspection,
+        };
+    }
 }

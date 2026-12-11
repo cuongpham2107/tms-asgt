@@ -2,7 +2,6 @@
 
 use App\Enums\MaintenanceJobStatus;
 use App\Enums\MaintenanceJobType;
-use App\Enums\MaintenanceTriggerType;
 use App\Enums\MaintenanceType;
 use App\Enums\Priority;
 use App\Enums\ShiftType;
@@ -13,14 +12,12 @@ use App\Enums\VehicleType;
 use App\Filament\Pages\VehicleDispatchBoard;
 use App\Filament\Resources\Trips\Actions\CreateBdscTripAction;
 use App\Filament\Resources\VehicleMaintenanceJobs\Pages\ListVehicleMaintenanceJobs;
-use App\Filament\Resources\VehicleMaintenanceSchedules\Pages\ListVehicleMaintenanceSchedules;
 use App\Models\DriverShift;
 use App\Models\Location;
 use App\Models\Trip;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Models\VehicleMaintenanceJob;
-use App\Models\VehicleMaintenanceSchedule;
 use App\Services\Maintenance\MaintenanceWorkflowService;
 use App\Services\Notification\DriverNotificationService;
 use Database\Seeders\BdscLocationSeeder;
@@ -64,14 +61,143 @@ beforeEach(function () {
     $this->workshop = Location::query()->where('code', 'BDSC-ASGL')->firstOrFail();
 });
 
-test('job types map to bdsc trip types and only three need a trip', function () {
-    expect(MaintenanceJobType::PeriodicMaintenance->tripMaintenanceType())->toBe(MaintenanceType::Maintenance)
-        ->and(MaintenanceJobType::Repair->tripMaintenanceType())->toBe(MaintenanceType::Repair)
-        ->and(MaintenanceJobType::Inspection->tripMaintenanceType())->toBe(MaintenanceType::Inspection)
-        ->and(MaintenanceJobType::Registration->tripMaintenanceType())->toBeNull()
-        ->and(MaintenanceJobType::Insurance->tripMaintenanceType())->toBeNull()
-        ->and(MaintenanceJobType::Inspection->getLabel())->toBe('Đăng kiểm')
-        ->and(array_keys(MaintenanceJobType::tripOptions()))->toBe(['periodic_maintenance', 'repair', 'inspection']);
+test('bdsc trip types map to maintenance job types', function () {
+    expect(MaintenanceType::Maintenance->jobType())->toBe(MaintenanceJobType::PeriodicMaintenance)
+        ->and(MaintenanceType::Repair->jobType())->toBe(MaintenanceJobType::Repair)
+        ->and(MaintenanceType::Inspection->jobType())->toBe(MaintenanceJobType::Inspection);
+});
+
+function maintenanceService(): MaintenanceWorkflowService
+{
+    return app(MaintenanceWorkflowService::class);
+}
+
+/**
+ * @param  array<string, mixed>  $overrides
+ * @return array<string, mixed>
+ */
+function bdscFormData(array $overrides = []): array
+{
+    return [
+        'maintenance_types' => [MaintenanceType::Repair->value, MaintenanceType::Inspection->value],
+        'vehicle_id' => test()->vehicle->id,
+        'start_location_id' => test()->startLoc->id,
+        'end_location_id' => test()->workshop->id,
+        'planned_at' => today()->addDays(2)->setTime(9, 0)->toDateTimeString(),
+        'note' => 'Phanh kêu',
+        ...$overrides,
+    ];
+}
+
+function makeRepairJob(): VehicleMaintenanceJob
+{
+    return maintenanceService()->createJobWithTrip(bdscFormData(), test()->admin->id)->maintenanceJob;
+}
+
+test('creating a bdsc trip always creates its maintenance job and stays in the bdsc plan', function () {
+    $trip = maintenanceService()->createJobWithTrip(bdscFormData(), $this->admin->id);
+    $job = $trip->maintenanceJob;
+
+    expect($job)->not->toBeNull()
+        ->and($job->status)->toBe(MaintenanceJobStatus::Pending)
+        ->and($job->job_type)->toBe(MaintenanceJobType::Repair)
+        ->and($job->title)->toBe('Sửa chữa, Đăng kiểm')
+        ->and($job->description)->toBe('Phanh kêu')
+        ->and($job->planned_date->toDateString())->toBe(today()->addDays(2)->toDateString())
+        ->and($trip->is_bdsc)->toBeTrue()
+        ->and($trip->driver_id)->toBeNull()
+        ->and(Trip::query()->bdscPlan()->whereKey($trip->id)->exists())->toBeTrue();
+});
+
+test('a bdsc trip without maintenance types creates nothing', function () {
+    expect(fn () => maintenanceService()->createJobWithTrip(bdscFormData(['maintenance_types' => []]), $this->admin->id))
+        ->toThrow(InvalidArgumentException::class);
+
+    expect(VehicleMaintenanceJob::count())->toBe(0)
+        ->and(Trip::count())->toBe(0);
+});
+
+test('an assigned bdsc trip stays in the plan until the driver starts it', function () {
+    $this->mock(DriverNotificationService::class)->shouldReceive('sendBdscTripDispatched')->once();
+
+    $trip = maintenanceService()->createJobWithTrip(bdscFormData(['driver_id' => $this->driver->id]), $this->admin->id);
+
+    expect($trip->driver_id)->toBe($this->driver->id)
+        ->and(Trip::query()->bdscPlan()->whereKey($trip->id)->exists())->toBeTrue();
+
+    $trip->update(['status' => TripStatus::Started]);
+
+    expect(Trip::query()->bdscPlan()->whereKey($trip->id)->exists())->toBeFalse();
+});
+
+test('dispatch board saves a bdsc plan without a driver even if one was picked', function () {
+    Livewire::test(VehicleDispatchBoard::class)
+        ->callAction('create_bdsc_trip', data: bdscFormData(['driver_id' => $this->driver->id]), arguments: ['plan' => true])
+        ->assertHasNoActionErrors();
+
+    $trip = Trip::query()->sole();
+    expect($trip->driver_id)->toBeNull()
+        ->and($trip->maintenanceJob)->not->toBeNull();
+});
+
+test('dispatch board send button needs a driver', function () {
+    Livewire::test(VehicleDispatchBoard::class)
+        ->callAction('create_bdsc_trip', data: bdscFormData());
+
+    expect(Trip::count())->toBe(0)
+        ->and(VehicleMaintenanceJob::count())->toBe(0);
+});
+
+test('dispatch board send button dispatches to the chosen driver', function () {
+    $this->mock(DriverNotificationService::class)->shouldReceive('sendBdscTripDispatched')->once();
+
+    Livewire::test(VehicleDispatchBoard::class)
+        ->callAction('create_bdsc_trip', data: bdscFormData(['driver_id' => $this->driver->id]))
+        ->assertHasNoActionErrors();
+
+    expect(Trip::query()->sole()->driver_id)->toBe($this->driver->id);
+});
+
+test('editing a planned bdsc trip updates the trip and its job', function () {
+    $trip = maintenanceService()->createJobWithTrip(bdscFormData(), $this->admin->id);
+
+    Livewire::test(VehicleDispatchBoard::class)
+        ->callAction('edit_bdsc_trip', data: [
+            'maintenance_types' => [MaintenanceType::Maintenance->value],
+            'note' => 'Thay dầu',
+            'planned_at' => today()->addDays(5)->setTime(8, 0)->toDateTimeString(),
+        ], arguments: ['trip' => $trip->id])
+        ->assertHasNoActionErrors();
+
+    $trip->refresh();
+    $job = $trip->maintenanceJob;
+
+    expect($trip->maintenance_types)->toBe([MaintenanceType::Maintenance->value])
+        ->and($trip->note)->toBe('Thay dầu')
+        ->and($job->title)->toBe('Bảo dưỡng')
+        ->and($job->job_type)->toBe(MaintenanceJobType::PeriodicMaintenance)
+        ->and($job->planned_date->toDateString())->toBe(today()->addDays(5)->toDateString());
+});
+
+test('completing a job records cost and km without spawning anything', function () {
+    $job = makeRepairJob();
+
+    maintenanceService()->completeJob($job, [
+        'completed_at' => today()->toDateString(),
+        'km_at_service' => 50120,
+        'actual_cost' => 3500000,
+    ]);
+
+    $job->refresh();
+    expect($job->status)->toBe(MaintenanceJobStatus::Completed)
+        ->and((float) $job->km_at_service)->toBe(50120.0)
+        ->and($job->actual_cost)->toBe(3500000)
+        ->and(VehicleMaintenanceJob::count())->toBe(1)
+        ->and(Trip::count())->toBe(1);
+});
+
+test('maintenance job list has no create button', function () {
+    Livewire::test(ListVehicleMaintenanceJobs::class)->assertActionDoesNotExist('create');
 });
 
 test('createBdscTrip stores the maintenance job link', function () {
@@ -97,182 +223,6 @@ test('createBdscTrip stores the maintenance job link', function () {
         ->and($job->latestTrip->is($trip))->toBeTrue()
         ->and($job->isOpen())->toBeTrue();
 });
-
-function maintenanceService(): MaintenanceWorkflowService
-{
-    return app(MaintenanceWorkflowService::class);
-}
-
-test('creating a job spawns one bdsc trip in the bdsc plan', function () {
-    $job = maintenanceService()->createJobWithTrip([
-        'vehicle_id' => $this->vehicle->id,
-        'title' => 'Sửa phanh',
-        'job_type' => MaintenanceJobType::Repair->value,
-        'planned_date' => today()->addDays(2)->toDateString(),
-        'description' => 'Phanh kêu',
-    ], [
-        'start_location_id' => $this->startLoc->id,
-        'end_location_id' => $this->workshop->id,
-    ], $this->admin->id);
-
-    $trip = $job->trips()->sole();
-
-    expect($job->status)->toBe(MaintenanceJobStatus::Pending)
-        ->and($trip->is_bdsc)->toBeTrue()
-        ->and($trip->maintenance_types)->toBe([MaintenanceType::Repair->value])
-        ->and($trip->planned_at->toDateString())->toBe(today()->addDays(2)->toDateString())
-        ->and($trip->end_location_id)->toBe($this->workshop->id)
-        ->and(Trip::query()->bdscPlan()->whereKey($trip->id)->exists())->toBeTrue();
-});
-
-test('creating a job with a driver dispatches the trip to that driver', function () {
-    $this->mock(DriverNotificationService::class)
-        ->shouldReceive('sendBdscTripDispatched')->once();
-
-    $job = maintenanceService()->createJobWithTrip([
-        'vehicle_id' => $this->vehicle->id,
-        'title' => 'Đăng kiểm',
-        'job_type' => MaintenanceJobType::Inspection->value,
-        'planned_date' => today()->toDateString(),
-    ], [
-        'start_location_id' => $this->startLoc->id,
-        'end_location_id' => $this->workshop->id,
-        'driver_id' => $this->driver->id,
-    ], $this->admin->id);
-
-    $trip = $job->latestTrip;
-    expect($trip->driver_id)->toBe($this->driver->id)
-        ->and($trip->shift_id)->not->toBeNull();
-});
-
-test('paperwork job types are rejected without creating anything', function (MaintenanceJobType $type) {
-    expect(fn () => maintenanceService()->createJobWithTrip([
-        'vehicle_id' => $this->vehicle->id,
-        'title' => 'Giấy tờ',
-        'job_type' => $type->value,
-        'planned_date' => today()->toDateString(),
-    ], [], $this->admin->id))->toThrow(InvalidArgumentException::class);
-
-    expect(VehicleMaintenanceJob::count())->toBe(0)
-        ->and(Trip::count())->toBe(0);
-})->with([MaintenanceJobType::Registration, MaintenanceJobType::Insurance]);
-
-test('km schedule sets next trigger from current mileage and spawns the first job and trip', function () {
-    $schedule = maintenanceService()->createScheduleWithFirstJob([
-        'vehicle_id' => $this->vehicle->id,
-        'name' => 'Bảo dưỡng 10.000 km',
-        'job_type' => MaintenanceJobType::PeriodicMaintenance->value,
-        'trigger_type' => MaintenanceTriggerType::ByKm->value,
-        'km_interval' => 10000,
-    ], [
-        'start_location_id' => $this->startLoc->id,
-        'end_location_id' => $this->workshop->id,
-    ], $this->admin->id);
-
-    $job = $schedule->maintenanceJobs()->sole();
-
-    expect((float) $schedule->km_current)->toBe(50000.0)
-        ->and((float) $schedule->km_next_trigger)->toBe(60000.0)
-        ->and($schedule->date_next_trigger)->toBeNull()
-        ->and($schedule->last_triggered_at)->not->toBeNull()
-        ->and($job->title)->toBe('Bảo dưỡng 10.000 km')
-        ->and($job->trips()->count())->toBe(1);
-});
-
-test('date schedule defaults the first planned date to today plus the interval', function () {
-    $schedule = maintenanceService()->createScheduleWithFirstJob([
-        'vehicle_id' => $this->vehicle->id,
-        'name' => 'Đăng kiểm 6 tháng',
-        'job_type' => MaintenanceJobType::Inspection->value,
-        'trigger_type' => MaintenanceTriggerType::Both->value,
-        'km_interval' => 20000,
-        'date_interval_days' => 180,
-    ], [
-        'start_location_id' => $this->startLoc->id,
-        'end_location_id' => $this->workshop->id,
-    ], $this->admin->id);
-
-    $expected = today()->addDays(180)->toDateString();
-
-    expect($schedule->date_next_trigger->toDateString())->toBe($expected)
-        ->and((float) $schedule->km_next_trigger)->toBe(70000.0)
-        ->and($schedule->maintenanceJobs()->sole()->latestTrip->planned_at->toDateString())->toBe($expected);
-});
-
-test('km schedule without an interval is rejected', function () {
-    expect(fn () => maintenanceService()->createScheduleWithFirstJob([
-        'vehicle_id' => $this->vehicle->id,
-        'name' => 'Thiếu km',
-        'job_type' => MaintenanceJobType::Repair->value,
-        'trigger_type' => MaintenanceTriggerType::ByKm->value,
-    ], [], $this->admin->id))->toThrow(InvalidArgumentException::class);
-
-    expect(VehicleMaintenanceSchedule::count())->toBe(0);
-});
-
-test('spawnJobForSchedule does not spawn a second job while the schedule has an open job', function () {
-    $schedule = maintenanceService()->createScheduleWithFirstJob([
-        'vehicle_id' => $this->vehicle->id,
-        'name' => 'Bảo dưỡng 10.000 km',
-        'job_type' => MaintenanceJobType::PeriodicMaintenance->value,
-        'trigger_type' => MaintenanceTriggerType::ByKm->value,
-        'km_interval' => 10000,
-    ], [
-        'start_location_id' => $this->startLoc->id,
-        'end_location_id' => $this->workshop->id,
-    ], $this->admin->id);
-
-    $result = maintenanceService()->spawnJobForSchedule($schedule, [], today(), $this->admin->id);
-
-    expect($result)->toBeNull()
-        ->and($schedule->maintenanceJobs()->count())->toBe(1)
-        ->and(Trip::count())->toBe(1);
-});
-
-test('nextTriggers advances km and date from the completed service', function () {
-    $schedule = maintenanceService()->createScheduleWithFirstJob([
-        'vehicle_id' => $this->vehicle->id,
-        'name' => 'Bảo dưỡng cả hai',
-        'job_type' => MaintenanceJobType::PeriodicMaintenance->value,
-        'trigger_type' => MaintenanceTriggerType::Both->value,
-        'km_interval' => 10000,
-        'date_interval_days' => 90,
-    ], [
-        'start_location_id' => $this->startLoc->id,
-        'end_location_id' => $this->workshop->id,
-    ], $this->admin->id);
-
-    expect(maintenanceService()->nextTriggers($schedule, 51000, today()))->toBe([
-        'km_next_trigger' => 61000.0,
-        'date_next_trigger' => today()->addDays(90)->toDateString(),
-    ]);
-
-    $byKmSchedule = maintenanceService()->createScheduleWithFirstJob([
-        'vehicle_id' => $this->vehicle->id,
-        'name' => 'Bảo dưỡng theo km',
-        'job_type' => MaintenanceJobType::PeriodicMaintenance->value,
-        'trigger_type' => MaintenanceTriggerType::ByKm->value,
-        'km_interval' => 10000,
-    ], [
-        'start_location_id' => $this->startLoc->id,
-        'end_location_id' => $this->workshop->id,
-    ], $this->admin->id);
-
-    expect(maintenanceService()->nextTriggers($byKmSchedule, 51000, today())['date_next_trigger'])->toBeNull();
-});
-
-function makeRepairJob(): VehicleMaintenanceJob
-{
-    return maintenanceService()->createJobWithTrip([
-        'vehicle_id' => test()->vehicle->id,
-        'title' => 'Sửa điều hòa',
-        'job_type' => MaintenanceJobType::Repair->value,
-        'planned_date' => today()->toDateString(),
-    ], [
-        'start_location_id' => test()->startLoc->id,
-        'end_location_id' => test()->workshop->id,
-    ], test()->admin->id);
-}
 
 test('job follows its trip: started → in progress, completed → still in progress', function () {
     $job = makeRepairJob();
@@ -315,105 +265,6 @@ test('bdsc trips without a job are unaffected', function () {
     expect(VehicleMaintenanceJob::count())->toBe(0);
 });
 
-test('completing a standalone job records cost and km without spawning anything', function () {
-    $job = makeRepairJob();
-
-    maintenanceService()->completeJob($job, [
-        'completed_at' => today()->toDateString(),
-        'km_at_service' => 50120,
-        'actual_cost' => 3500000,
-        'garage' => 'Garage Hà Nội',
-        'technician' => 'Anh Tùng',
-    ], $this->admin->id);
-
-    $job->refresh();
-    expect($job->status)->toBe(MaintenanceJobStatus::Completed)
-        ->and($job->completed_at)->not->toBeNull()
-        ->and((float) $job->km_at_service)->toBe(50120.0)
-        ->and($job->actual_cost)->toBe(3500000)
-        ->and(VehicleMaintenanceJob::count())->toBe(1)
-        ->and(Trip::count())->toBe(1);
-});
-
-test('completing a scheduled job resets the schedule and spawns exactly one next job and trip', function () {
-    $schedule = maintenanceService()->createScheduleWithFirstJob([
-        'vehicle_id' => $this->vehicle->id,
-        'name' => 'Bảo dưỡng định kỳ',
-        'job_type' => MaintenanceJobType::PeriodicMaintenance->value,
-        'trigger_type' => MaintenanceTriggerType::Both->value,
-        'km_interval' => 10000,
-        'date_interval_days' => 90,
-    ], [
-        'start_location_id' => $this->startLoc->id,
-        'end_location_id' => $this->workshop->id,
-        'first_planned_date' => today()->toDateString(),
-    ], $this->admin->id);
-
-    $first = $schedule->maintenanceJobs()->sole();
-    $completedOn = today()->addDays(3);
-
-    maintenanceService()->completeJob($first, [
-        'completed_at' => $completedOn->toDateString(),
-        'km_at_service' => 51000,
-    ], $this->admin->id);
-    maintenanceService()->completeJob($first->fresh(), [
-        'completed_at' => $completedOn->toDateString(),
-        'km_at_service' => 51000,
-    ], $this->admin->id);
-
-    $schedule->refresh();
-    $next = $schedule->maintenanceJobs()->whereKeyNot($first->id)->sole();
-    $nextDate = $completedOn->copy()->addDays(90)->toDateString();
-
-    expect($schedule->last_service_date->toDateString())->toBe($completedOn->toDateString())
-        ->and((float) $schedule->km_current)->toBe(51000.0)
-        ->and((float) $schedule->km_next_trigger)->toBe(61000.0)
-        ->and($schedule->date_next_trigger->toDateString())->toBe($nextDate)
-        ->and($first->fresh()->next_service_date->toDateString())->toBe($nextDate)
-        ->and($next->status)->toBe(MaintenanceJobStatus::Pending)
-        ->and($next->latestTrip->planned_at->toDateString())->toBe($nextDate)
-        ->and($next->latestTrip->end_location_id)->toBe($this->workshop->id)
-        ->and($next->latestTrip->driver_id)->toBeNull();
-});
-
-test('dispatch board creates a maintenance job with its bdsc trip', function () {
-    Livewire::test(VehicleDispatchBoard::class)
-        ->callAction('create_maintenance_job', data: [
-            'title' => 'Thay lốp',
-            'job_type' => MaintenanceJobType::Repair->value,
-            'priority' => Priority::High->value,
-            'planned_date' => today()->toDateString(),
-            'start_location_id' => $this->startLoc->id,
-            'end_location_id' => $this->workshop->id,
-            'vehicle_id' => $this->vehicle->id,
-        ])
-        ->assertHasNoActionErrors();
-
-    $job = VehicleMaintenanceJob::query()->sole();
-    expect($job->title)->toBe('Thay lốp')
-        ->and($job->latestTrip)->not->toBeNull()
-        ->and($job->latestTrip->vehicle_id)->toBe($this->vehicle->id);
-});
-
-test('dispatch board creates a maintenance schedule with its first job and trip', function () {
-    Livewire::test(VehicleDispatchBoard::class)
-        ->callAction('create_maintenance_schedule', data: [
-            'name' => 'Bảo dưỡng 10.000 km',
-            'job_type' => MaintenanceJobType::PeriodicMaintenance->value,
-            'priority' => Priority::Medium->value,
-            'trigger_type' => MaintenanceTriggerType::ByKm->value,
-            'km_interval' => 10000,
-            'start_location_id' => $this->startLoc->id,
-            'end_location_id' => $this->workshop->id,
-            'vehicle_id' => $this->vehicle->id,
-        ])
-        ->assertHasNoActionErrors();
-
-    $schedule = VehicleMaintenanceSchedule::query()->sole();
-    expect((float) $schedule->km_next_trigger)->toBe(60000.0)
-        ->and($schedule->maintenanceJobs()->sole()->latestTrip)->not->toBeNull();
-});
-
 test('complete action is visible only for open jobs and completes the job', function () {
     $open = makeRepairJob();
     $done = makeRepairJob();
@@ -431,37 +282,4 @@ test('complete action is visible only for open jobs and completes the job', func
 
     expect($open->fresh()->status)->toBe(MaintenanceJobStatus::Completed)
         ->and($open->fresh()->actual_cost)->toBe(1200000);
-});
-
-test('completing a scheduled job modal previews the next occurrence', function () {
-    $schedule = maintenanceService()->createScheduleWithFirstJob([
-        'vehicle_id' => $this->vehicle->id,
-        'name' => 'Bảo dưỡng định kỳ',
-        'job_type' => MaintenanceJobType::PeriodicMaintenance->value,
-        'trigger_type' => MaintenanceTriggerType::Both->value,
-        'km_interval' => 10000,
-        'date_interval_days' => 90,
-    ], [
-        'start_location_id' => $this->startLoc->id,
-        'end_location_id' => $this->workshop->id,
-        'first_planned_date' => today()->toDateString(),
-    ], $this->admin->id);
-
-    $job = $schedule->maintenanceJobs()->sole();
-
-    Livewire::test(ListVehicleMaintenanceJobs::class)
-        ->mountTableAction('complete_maintenance_job', $job)
-        ->assertHasNoTableActionErrors()
-        ->tap(function ($test) {
-            $schema = (fn () => $this->getMountedActionSchema())->call($test->instance());
-            $html = $schema->toHtml();
-
-            expect($html)->toContain('sẽ tự tạo công việc và chuyến BDSC')
-                ->toContain('~60.000 km');
-        });
-});
-
-test('maintenance job and schedule lists have no create button', function () {
-    Livewire::test(ListVehicleMaintenanceJobs::class)->assertActionDoesNotExist('create');
-    Livewire::test(ListVehicleMaintenanceSchedules::class)->assertActionDoesNotExist('create');
 });

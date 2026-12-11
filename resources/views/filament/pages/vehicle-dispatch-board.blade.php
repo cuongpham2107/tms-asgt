@@ -116,15 +116,15 @@
             <div class="flex flex-wrap items-center justify-between gap-2">
                 <div>
                     <h3 class="text-sm font-bold text-gray-900 dark:text-white">
-                        Danh sách xe chờ gán lái đi BDSC ({{ $bdscPlanTrips->count() }})
+                        Kế hoạch xe đi BDSC ({{ $bdscPlanTrips->count() }})
                     </h3>
                     <p class="text-xs text-gray-500 dark:text-gray-400">
-                        Các chuyến bảo dưỡng / sửa chữa / đăng kiểm đã tạo nhưng chưa gán lái xe — ca trực bấm Gán lái để đưa xe ra xưởng.
+                        Các chuyến bảo dưỡng / sửa chữa / đăng kiểm chưa bắt đầu — xe đã gán lái vẫn ở đây đến khi lái bấm bắt đầu trên app. Bấm biển số để sửa.
                     </p>
                 </div>
 
                 <div class="flex flex-wrap gap-2">
-                    @if (auth()->user()?->can('create', \App\Models\Trip::class))
+                    @if (auth()->user()?->can('create', \App\Models\Trip::class) && auth()->user()?->can('create', \App\Models\VehicleMaintenanceJob::class))
                         <button
                             type="button"
                             wire:click="openCreateBdscTrip"
@@ -132,20 +132,6 @@
                         >
                             <x-filament::icon icon="heroicon-m-plus" class="h-4 w-4" />
                             <span>Tạo chuyến đi sửa chữa</span>
-                        </button>
-                    @endif
-                    @if (auth()->user()?->can('create', \App\Models\Trip::class) && auth()->user()?->can('create', \App\Models\VehicleMaintenanceJob::class))
-                        <button type="button" wire:click="openCreateMaintenanceJob"
-                            class="inline-flex items-center gap-1.5 rounded-lg bg-white px-3.5 py-2 text-xs font-bold text-amber-700 ring-1 ring-amber-300 shadow-xs hover:bg-amber-50 transition cursor-pointer dark:bg-gray-900 dark:text-amber-300 dark:ring-amber-700">
-                            <x-filament::icon icon="heroicon-m-clipboard-document-list" class="h-4 w-4" />
-                            <span>Công việc BDSC</span>
-                        </button>
-                    @endif
-                    @if (auth()->user()?->can('create', \App\Models\Trip::class) && auth()->user()?->can('create', \App\Models\VehicleMaintenanceJob::class) && auth()->user()?->can('create', \App\Models\VehicleMaintenanceSchedule::class))
-                        <button type="button" wire:click="openCreateMaintenanceSchedule"
-                            class="inline-flex items-center gap-1.5 rounded-lg bg-white px-3.5 py-2 text-xs font-bold text-amber-700 ring-1 ring-amber-300 shadow-xs hover:bg-amber-50 transition cursor-pointer dark:bg-gray-900 dark:text-amber-300 dark:ring-amber-700">
-                            <x-filament::icon icon="heroicon-m-calendar-days" class="h-4 w-4" />
-                            <span>Lịch BDSC</span>
                         </button>
                     @endif
                 </div>
@@ -162,6 +148,7 @@
                             <th class="border-r border-b border-white/10 py-2.5 px-3 text-left whitespace-nowrap">Tuyến (Điểm đi → Xưởng)</th>
                             <th class="border-r border-b border-white/10 py-2.5 px-3 text-center whitespace-nowrap">Thời gian dự kiến</th>
                             <th class="border-r border-b border-white/10 py-2.5 px-3 text-left whitespace-nowrap">Ghi chú BDSC</th>
+                            <th class="border-r border-b border-white/10 py-2.5 px-3 text-left whitespace-nowrap">Lái xe</th>
                             <th class="border-r border-b border-white/10 py-2.5 px-3 text-left whitespace-nowrap">Người tạo</th>
                             <th class="border-b border-white/10 py-2.5 px-3 text-center whitespace-nowrap">Thao tác</th>
                         </tr>
@@ -172,7 +159,12 @@
                                 <td class="border-r border-gray-100 dark:border-white/5 px-2 py-2.5 text-center text-gray-500">{{ $idx + 1 }}</td>
                                 <td class="border-r border-gray-100 dark:border-white/5 px-3 py-2.5 font-mono font-semibold text-gray-700 dark:text-gray-200 whitespace-nowrap">{{ $planTrip->trip_code }}</td>
                                 <td class="border-r border-gray-100 dark:border-white/5 px-3 py-2.5 whitespace-nowrap">
-                                    <span class="font-bold text-primary-600 dark:text-primary-400">{{ $planTrip->vehicle?->plate_number ?? '—' }}</span>
+                                    @if (auth()->user()?->can('Update:Trip'))
+                                        <button type="button" wire:click="openEditBdscTrip({{ $planTrip->id }})" title="Bấm để sửa chuyến BDSC"
+                                            class="font-bold text-primary-600 underline decoration-dotted underline-offset-2 hover:text-primary-700 dark:text-primary-400 cursor-pointer">{{ $planTrip->vehicle?->plate_number ?? '—' }}</button>
+                                    @else
+                                        <span class="font-bold text-primary-600 dark:text-primary-400">{{ $planTrip->vehicle?->plate_number ?? '—' }}</span>
+                                    @endif
                                     @if ($planTrip->vehicle?->load_capacity)
                                         <span class="text-[11px] text-gray-500 ml-1">{{ number_format((float) $planTrip->vehicle->load_capacity, 1, ',', '.') }}T</span>
                                     @endif
@@ -186,14 +178,7 @@
                                         @endforeach
                                         @if ($planTrip->maintenanceJob)
                                             <span class="inline-flex items-center rounded-md bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-800 dark:bg-sky-900/50 dark:text-sky-200">
-                                                @if ($planTrip->maintenanceJob->schedule)
-                                                    Lịch: {{ $planTrip->maintenanceJob->schedule->name }}
-                                                    @if ($planTrip->maintenanceJob->schedule->km_next_trigger)
-                                                        · ~{{ number_format((float) $planTrip->maintenanceJob->schedule->km_next_trigger, 0, ',', '.') }} km
-                                                    @endif
-                                                @else
-                                                    Công việc #{{ $planTrip->maintenanceJob->id }}
-                                                @endif
+                                                Công việc #{{ $planTrip->maintenanceJob->id }}
                                             </span>
                                         @endif
                                     </div>
@@ -207,6 +192,14 @@
                                 <td class="border-r border-gray-100 dark:border-white/5 px-3 py-2.5 text-gray-700 dark:text-gray-300 max-w-xs">
                                     <div class="whitespace-pre-wrap break-words">{{ $planTrip->note ?: '—' }}</div>
                                 </td>
+                                <td class="border-r border-gray-100 dark:border-white/5 px-3 py-2.5 whitespace-nowrap">
+                                    @if ($planTrip->driver)
+                                        <div class="font-semibold text-gray-900 dark:text-white">{{ $planTrip->driver->name }}</div>
+                                        <div class="text-[11px] text-sky-700 dark:text-sky-300">Đã gửi lệnh, chờ bắt đầu</div>
+                                    @else
+                                        <span class="text-gray-400 italic">Chưa gán</span>
+                                    @endif
+                                </td>
                                 <td class="border-r border-gray-100 dark:border-white/5 px-3 py-2.5 whitespace-nowrap text-gray-600 dark:text-gray-300">
                                     {{ $planTrip->createdBy?->name ?? '—' }}
                                 </td>
@@ -219,7 +212,7 @@
                                                 class="inline-flex items-center gap-1 rounded-md bg-primary-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-primary-700 transition cursor-pointer"
                                             >
                                                 <x-filament::icon icon="heroicon-m-user-plus" class="h-3.5 w-3.5" />
-                                                <span>Gán lái</span>
+                                                <span>{{ $planTrip->driver_id ? 'Đổi lái' : 'Gán lái' }}</span>
                                             </button>
                                             <button
                                                 type="button"
@@ -235,8 +228,8 @@
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="9" class="py-10 text-center text-gray-500 italic">
-                                    Không có xe nào đang chờ gán lái đi BDSC.
+                                <td colspan="10" class="py-10 text-center text-gray-500 italic">
+                                    Không có kế hoạch BDSC nào chưa bắt đầu.
                                 </td>
                             </tr>
                         @endforelse

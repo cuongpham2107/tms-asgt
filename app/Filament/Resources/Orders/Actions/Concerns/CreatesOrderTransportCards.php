@@ -879,7 +879,7 @@ abstract class CreatesOrderTransportCards
     }
 
     /**
-     * 3 điểm đi cố định cho chuyến BDSC: NBA, BN, TN.
+     * Điểm đi chuyến BDSC: mọi điểm đang dùng, 3 kho NBA, BN, TN lên đầu (điểm mới tạo bằng nút + cũng có ở đây).
      *
      * @return array<int, string>
      */
@@ -889,7 +889,7 @@ abstract class CreatesOrderTransportCards
 
         return Location::query()
             ->where('is_active', true)
-            ->whereIn('code', array_keys($order))
+            ->orderBy('code')
             ->get(['id', 'code', 'name'])
             ->sortBy(fn (Location $loc): int => $order[$loc->code] ?? 99)
             ->mapWithKeys(fn (Location $loc): array => [$loc->id => "{$loc->code} - {$loc->name}"])

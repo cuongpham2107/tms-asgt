@@ -93,9 +93,6 @@ class VehicleMaintenanceJobForm
                     ->required(),
                 DateTimePicker::make('completed_at')
                     ->label('Hoàn thành lúc'),
-                Select::make('schedule_id')
-                    ->label('Lịch bảo dưỡng')
-                    ->relationship('schedule', 'name'),
             ]);
     }
 }

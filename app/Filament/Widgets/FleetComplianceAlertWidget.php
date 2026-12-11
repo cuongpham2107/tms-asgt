@@ -7,11 +7,9 @@ use App\Enums\VehicleDocumentStatus;
 use App\Filament\Resources\Users\UserResource;
 use App\Filament\Resources\VehicleDocuments\VehicleDocumentResource;
 use App\Filament\Resources\VehicleMaintenanceJobs\VehicleMaintenanceJobResource;
-use App\Filament\Resources\VehicleMaintenanceSchedules\VehicleMaintenanceScheduleResource;
 use App\Models\User;
 use App\Models\VehicleDocument;
 use App\Models\VehicleMaintenanceJob;
-use App\Models\VehicleMaintenanceSchedule;
 use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
 use Filament\Widgets\StatsOverviewWidget as BaseWidget;
 use Filament\Widgets\StatsOverviewWidget\Stat;
@@ -103,19 +101,6 @@ class FleetComplianceAlertWidget extends BaseWidget
         $expiringDocs = (int) ($docAgg->expiring_count ?? 0);
         $docAlerts = (int) ($docAgg->alert_count ?? 0);
 
-        $scheduleAgg = VehicleMaintenanceSchedule::query()
-            ->selectRaw(
-                'COUNT(*) as total_count, '
-                .'COALESCE(SUM(CASE WHEN is_active AND alert_status IN (?, ?, ?) THEN 1 ELSE 0 END), 0) as due_count, '
-                .'COALESCE(SUM(CASE WHEN is_active AND alert_status = ? THEN 1 ELSE 0 END), 0) as overdue_count',
-                ['warning', 'due', 'overdue', 'overdue']
-            )
-            ->first();
-
-        $scheduleTotalCount = (int) ($scheduleAgg->total_count ?? 0);
-        $dueSchedules = (int) ($scheduleAgg->due_count ?? 0);
-        $overdueSchedules = (int) ($scheduleAgg->overdue_count ?? 0);
-
         $jobAgg = VehicleMaintenanceJob::query()
             ->selectRaw(
                 'COALESCE(SUM(CASE WHEN status IN (?, ?, ?) THEN 1 ELSE 0 END), 0) as open_count, '
@@ -146,14 +131,6 @@ class FleetComplianceAlertWidget extends BaseWidget
                 ->descriptionIcon('heroicon-m-document-text')
                 ->color($expiredDocs > 0 ? 'danger' : ($docAlerts > 0 ? 'warning' : 'gray'))
                 ->url(VehicleDocumentResource::canViewAny() ? VehicleDocumentResource::getUrl('index') : null),
-
-            Stat::make('Lịch bảo dưỡng đến hạn', $dueSchedules)
-                ->description($scheduleTotalCount === 0
-                    ? 'Chưa thiết lập lịch bảo dưỡng'
-                    : "{$overdueSchedules} lịch quá hạn")
-                ->descriptionIcon('heroicon-m-wrench-screwdriver')
-                ->color($overdueSchedules > 0 ? 'danger' : ($dueSchedules > 0 ? 'warning' : 'gray'))
-                ->url(VehicleMaintenanceScheduleResource::canViewAny() ? VehicleMaintenanceScheduleResource::getUrl('index') : null),
 
             Stat::make('Công việc bảo dưỡng mở', $openJobs)
                 ->description($overdueJobs > 0 ? "{$overdueJobs} công việc quá hạn" : 'Đang chờ / đang thực hiện')

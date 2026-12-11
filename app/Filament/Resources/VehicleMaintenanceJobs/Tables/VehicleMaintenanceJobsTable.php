@@ -78,9 +78,6 @@ class VehicleMaintenanceJobsTable extends BaseTable
                     ->label('Hoàn tất lúc')
                     ->dateTime()
                     ->sortable(),
-                TextColumn::make('schedule.name')
-                    ->label('Lịch bảo dưỡng')
-                    ->searchable(),
                 TextColumn::make('created_by')
                     ->label('Người tạo')
                     ->numeric()

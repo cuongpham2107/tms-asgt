@@ -67,7 +67,8 @@
             this.displayLimit += this.batchSize;
         },
         select(value) {
-            this.state = value;
+            // Bấm lại thẻ đang chọn để bỏ chọn lái xe.
+            this.state = this.isSelected(value) ? null : value;
         },
         isSelected(value) {
             return String(this.state ?? '') === String(value ?? '');
