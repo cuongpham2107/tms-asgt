@@ -28,4 +28,14 @@ enum MaintenanceTriggerType: string implements HasColor, HasLabel
             self::Both => 'primary',
         };
     }
+
+    public function usesKm(): bool
+    {
+        return $this !== self::ByDate;
+    }
+
+    public function usesDate(): bool
+    {
+        return $this !== self::ByKm;
+    }
 }

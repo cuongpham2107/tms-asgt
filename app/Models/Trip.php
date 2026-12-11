@@ -86,6 +86,7 @@ class Trip extends Model
         'is_empty_run',
         'is_bdsc',
         'maintenance_types',
+        'maintenance_job_id',
         'planned_at',
         'note',
         'start_location_id',
@@ -117,6 +118,14 @@ class Trip extends Model
     public function vehicle(): BelongsTo
     {
         return $this->belongsTo(Vehicle::class);
+    }
+
+    /**
+     * Công việc bảo dưỡng mà chuyến BDSC này phục vụ.
+     */
+    public function maintenanceJob(): BelongsTo
+    {
+        return $this->belongsTo(VehicleMaintenanceJob::class, 'maintenance_job_id');
     }
 
     public function driver(): BelongsTo

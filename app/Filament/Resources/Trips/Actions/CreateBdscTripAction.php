@@ -186,6 +186,7 @@ class CreateBdscTripAction extends CreatesOrderTransportCards
                 'is_empty_run' => true,
                 'is_bdsc' => true,
                 'maintenance_types' => $maintenanceTypes,
+                'maintenance_job_id' => filled($data['maintenance_job_id'] ?? null) ? (int) $data['maintenance_job_id'] : null,
                 'planned_at' => $data['planned_at'] ?? now(),
                 'start_location_id' => filled($data['start_location_id'] ?? null) ? (int) $data['start_location_id'] : null,
                 'end_location_id' => filled($data['end_location_id'] ?? null) ? (int) $data['end_location_id'] : null,

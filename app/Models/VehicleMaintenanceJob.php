@@ -7,6 +7,8 @@ use App\Enums\MaintenanceJobType;
 use App\Enums\Priority;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class VehicleMaintenanceJob extends Model
 {
@@ -59,5 +61,20 @@ class VehicleMaintenanceJob extends Model
     public function createdBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function trips(): HasMany
+    {
+        return $this->hasMany(Trip::class, 'maintenance_job_id');
+    }
+
+    public function latestTrip(): HasOne
+    {
+        return $this->hasOne(Trip::class, 'maintenance_job_id')->latestOfMany();
+    }
+
+    public function isOpen(): bool
+    {
+        return in_array($this->status, MaintenanceJobStatus::openStatuses(), true);
     }
 }

@@ -34,4 +34,12 @@ enum MaintenanceJobStatus: string implements HasColor, HasLabel
             self::Overdue => 'danger',
         };
     }
+
+    /**
+     * @return list<self>
+     */
+    public static function openStatuses(): array
+    {
+        return [self::Pending, self::InProgress, self::Overdue];
+    }
 }
