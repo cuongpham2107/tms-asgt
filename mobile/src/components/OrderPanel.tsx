@@ -23,7 +23,7 @@ import { api, type GeofenceError } from "../lib/api";
 import GeofenceBlockedModal from "./GeofenceBlockedModal";
 import KmConfirmModal, { resolvePreviousKm } from "./KmConfirmModal";
 import CheckpointTimeline, { cpInfo } from "./CheckpointTimeline";
-import { showAlert } from "../lib/alert";
+import { afterModalDismiss, showAlert } from "../lib/alert";
 import { useRefreshOnNotification } from "../lib/notifications";
 import { logUiEvent } from "../lib/ui-debug";
 import * as ImagePicker from "expo-image-picker";
@@ -725,11 +725,14 @@ export default function OrderPanel({
                     .catch(() => null),
             ]);
         } catch (e: any) {
-            if (e.geofence) {
-                setGeofenceBlock({ error: e.geofence, type });
-            } else {
-                showAlert("Lỗi", e.message);
-            }
+            // Chờ LoadingOverlay tắt hẳn (finally bên dưới) rồi mới mở popup, không thì iOS bỏ qua.
+            afterModalDismiss(() => {
+                if (e.geofence) {
+                    setGeofenceBlock({ error: e.geofence, type });
+                } else {
+                    showAlert("Lỗi", e.message);
+                }
+            });
         } finally {
             setLoading(false);
             hideLoading();

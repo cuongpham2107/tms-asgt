@@ -26,7 +26,7 @@ import KmConfirmModal, {
 } from "../src/components/KmConfirmModal";
 import CheckpointTimeline from "../src/components/CheckpointTimeline";
 import OrderPanel from "../src/components/OrderPanel";
-import { showAlert, showConfirm } from "../src/lib/alert";
+import { afterModalDismiss, showAlert, showConfirm } from "../src/lib/alert";
 import { clearNotificationBadge, useRefreshOnNotification } from "../src/lib/notifications";
 import { formatKmInput, parseKmInput } from "../src/lib/format";
 import { Ionicons } from "@expo/vector-icons";
@@ -536,14 +536,16 @@ export default function TripDetailScreen() {
                         const match = msg.match(/#(\d+)/);
                         if (match) targetTripId = match[1];
                     }
-                    showAlert("Không thể bắt đầu", msg, () => {
-                        if (targetTripId) {
-                            router.push({
-                                pathname: "/trip-detail",
-                                params: { id: String(targetTripId) },
-                            });
-                        }
-                    });
+                    afterModalDismiss(() =>
+                        showAlert("Không thể bắt đầu", msg, () => {
+                            if (targetTripId) {
+                                router.push({
+                                    pathname: "/trip-detail",
+                                    params: { id: String(targetTripId) },
+                                });
+                            }
+                        }),
+                    );
                 } finally {
                     setStarting(false);
                     hideLoading();
@@ -587,7 +589,7 @@ export default function TripDetailScreen() {
             showAlert("Thành công", "Đã ghi nhận Km bắt đầu");
             await load();
         } catch (e: any) {
-            showAlert("Lỗi", e.message);
+            afterModalDismiss(() => showAlert("Lỗi", e.message));
         } finally {
             setStarting(false);
             hideLoading();
@@ -667,7 +669,7 @@ export default function TripDetailScreen() {
                     .catch(() => null),
             ]);
         } catch (e: any) {
-            showAlert("Lỗi", e.message);
+            afterModalDismiss(() => showAlert("Lỗi", e.message));
         } finally {
             setCompleting(false);
             hideLoading();
@@ -750,11 +752,14 @@ export default function TripDetailScreen() {
                     .catch(() => null),
             ]);
         } catch (e: any) {
-            if (e.geofence) {
-                setGeofenceBlock({ error: e.geofence, km, handover });
-            } else {
-                showAlert("Lỗi", e.message);
-            }
+            // Chờ LoadingOverlay tắt hẳn (finally bên dưới) rồi mới mở popup, không thì iOS bỏ qua.
+            afterModalDismiss(() => {
+                if (e.geofence) {
+                    setGeofenceBlock({ error: e.geofence, km, handover });
+                } else {
+                    showAlert("Lỗi", e.message);
+                }
+            });
         } finally {
             setCompleting(false);
             hideLoading();

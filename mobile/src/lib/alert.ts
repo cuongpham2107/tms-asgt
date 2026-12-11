@@ -1,5 +1,13 @@
 import { Alert, Platform } from "react-native";
 
+/** iOS bỏ qua modal/Alert mở ra khi modal khác (vd. LoadingOverlay) còn đang tắt (fade ~300ms). */
+const MODAL_DISMISS_MS = 450;
+
+/** Chạy `show` sau khi modal đang tắt đã đóng hẳn, để popup lỗi không bị iOS nuốt mất. */
+export function afterModalDismiss(show: () => void) {
+  setTimeout(show, Platform.OS === "ios" ? MODAL_DISMISS_MS : 0);
+}
+
 export function showAlert(title: string, message: string, onDismiss?: () => void) {
   if (Platform.OS === "web") {
     window.alert(`${title}\n\n${message}`);
