@@ -28,6 +28,7 @@ use App\Services\Export\TripExcelExportService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Gate;
+use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 uses(RefreshDatabase::class);
@@ -192,6 +193,75 @@ test('it exports trip summary sheet with hhhk order details and journey', functi
     expect($sheet1->getCell('AF5')->getValue())->toBe("Đóng 08:15–08:45 (30') + Di chuyển 08:45–09:15 (30') + Hạ 09:15–09:45 (30')");
     expect($sheet1->getCell('AG5')->getValue())->toBe('');
     expect($sheet1->getCell('AM5')->getValue())->toBe('');
+});
+
+function exportAsgYardWaitRow(string $areaCode): Worksheet
+{
+    $area = Area::firstOrCreate(['code' => $areaCode], ['name' => $areaCode, 'is_active' => true, 'sort_order' => 2]);
+    RouteTravelTime::create([
+        'from_location_id' => test()->pickupLocation->id,
+        'to_location_id' => test()->deliveryLocation->id,
+        'standard_minutes' => 10,
+        'is_active' => true,
+    ]);
+
+    $trip = Trip::create([
+        'trip_code' => 'TRIP-ASG-YARD',
+        'vehicle_id' => test()->vehicle->id,
+        'driver_id' => test()->driver->id,
+        'status' => TripStatus::Completed,
+        'started_at' => Carbon::parse('2026-12-10 20:46:00'),
+        'completed_at' => Carbon::parse('2026-12-11 06:36:00'),
+    ]);
+    $order = Order::create([
+        'order_code' => 'ASG-5338',
+        'type' => OrderType::Hhhk,
+        'area_id' => $area->id,
+        'customer_id' => test()->customer->id,
+        'trip_id' => $trip->id,
+        'pickup_location_id' => test()->pickupLocation->id,
+        'status' => OrderStatus::Completed,
+        'created_by' => test()->driver->id,
+    ]);
+    OrderDeliveryPoint::create([
+        'order_id' => $order->id,
+        'location_id' => test()->deliveryLocation->id,
+        'sequence' => 1,
+        'status' => OrderDeliveryPointStatus::Delivered,
+    ]);
+
+    foreach ([
+        [CheckpointType::ArrivedPickup, '2026-12-10 20:46:00'],
+        [CheckpointType::LeftPickup, '2026-12-10 20:48:00'],
+        [CheckpointType::ArrivedDelivery, '2026-12-11 04:13:00'],
+        [CheckpointType::Completed, '2026-12-11 06:36:00'],
+    ] as [$type, $at]) {
+        TripCheckpoint::create(['trip_id' => $trip->id, 'order_id' => $order->id, 'checkpoint_type' => $type, 'occurred_at' => Carbon::parse($at)]);
+    }
+
+    return (new TripExcelExportService)->buildSpreadsheet(Trip::whereKey($trip->id))->getSheet(0);
+}
+
+test('asg area counts yard wait as loading and averages moving back from arrival', function () {
+    $sheet = exportAsgYardWaitRow('ASG');
+
+    expect($sheet->getCell('G5')->getValue())->toBe('10/12/2026 20:48'); // giữ mốc xe chạy lái xe bấm
+    expect($sheet->getCell('H5')->getValue())->toBe('11/12/2026 04:03'); // đến 04:13 − định mức 10'
+    expect($sheet->getCell('K5')->getValue())->toBe(437); // 20:46 → 04:03
+    expect($sheet->getCell('L5')->getValue())->toBe(10);
+    expect($sheet->getCell('M5')->getValue())->toBe(0);
+    expect($sheet->getCell('N5')->getValue())->toBe(143);
+    expect($sheet->getCell('P5')->getValue())->toBe(590); // tổng chuyến không đổi
+});
+
+test('other areas keep counting time over the benchmark as warehouse entry', function () {
+    $sheet = exportAsgYardWaitRow('NBA');
+
+    expect($sheet->getCell('H5')->getValue())->toBe('10/12/2026 20:58');
+    expect($sheet->getCell('K5')->getValue())->toBe(2);
+    expect($sheet->getCell('L5')->getValue())->toBe(10);
+    expect($sheet->getCell('M5')->getValue())->toBe(435);
+    expect($sheet->getCell('P5')->getValue())->toBe(590);
 });
 
 test('it exports external order with single point to sheet 2 section 1', function () {

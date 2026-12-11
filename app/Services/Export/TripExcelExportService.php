@@ -1132,6 +1132,23 @@ class TripExcelExportService
             $timeWarehouseEntry = $fallbackSplit['warehouse_entry'] ?? null;
         }
 
+        $area = $this->resolveAreaLabel($order?->area ?? $trip->endLocation?->area ?? $trip->startLocation?->area);
+
+        // Khu vực ASG (HHHK, 1 điểm trả): xe đứng chờ trong bãi ASG rồi mới chạy, nên phần vượt định mức
+        // tính là chờ lấy hàng (đóng hàng) thay vì vào kho; mốc di chuyển TB = đến − định mức. Tổng chuyến giữ nguyên.
+        // (chị Tốt chốt 11/12/2026)
+        $averageMovingAt = null;
+        if ($area === 'ASG'
+            && $order !== null && ! $order->isExternal() && $order->deliveryPoints->count() <= 1
+            && $timeC !== null && $timeMoving !== null && ($timeWarehouseEntry ?? 0) > 0
+            && $durations['time_loading'] !== null) {
+            $durations['time_loading'] += $timeWarehouseEntry;
+            $durations['raw_time_loading'] = ($durations['raw_time_loading'] ?? 0) + $timeWarehouseEntry;
+            $durations['time_travel'] = $timeMoving;
+            $timeWarehouseEntry = 0;
+            $averageMovingAt = $timeC->copy()->second(0)->subMinutes($timeMoving);
+        }
+
         $wholeTripWait = TripSwapTimelineService::driverWaitingMinutes(
             ['start_at' => null, 'end_at' => null],
             $loadingIntervals,
@@ -1183,7 +1200,7 @@ class TripExcelExportService
             'date' => $date,
             'plate_number' => $plateNumber,
             'journey' => $journey,
-            'area' => $this->resolveAreaLabel($order?->area ?? $trip->endLocation?->area ?? $trip->startLocation?->area),
+            'area' => $area,
             'time_a' => $timeA,
             'time_b' => $timeB,
             'time_c' => $timeC,
@@ -1191,6 +1208,7 @@ class TripExcelExportService
             ...$durations,
             'time_moving' => $timeMoving,
             'time_warehouse_entry' => $timeWarehouseEntry,
+            'time_average_moving' => $averageMovingAt,
             'waiting_minutes' => $waitingMinutes,
             'waiting_detail' => $waitingDetail,
             'swap_gap_minutes' => (int) ($swapTimeline['total_gap_minutes'] ?? 0),
@@ -1363,7 +1381,10 @@ class TripExcelExportService
 
         // Cột H "TG di chuyển trung bình" — công thức ở TravelTimeFormula::standardArrival().
         // ponytail: với đơn nhiều điểm trả dùng tổng TG di chuyển các chặng, chỉ là mốc ước lượng.
-        $averageArrival = $timeB ? TravelTimeFormula::standardArrival($timeB, $movingMinutes, $timeC) : null;
+        // Khu vực ASG: mốc đã tính sẵn = đến − định mức (xem formatTripSummaryRowData).
+        $averageArrival = filled($data['time_average_moving'] ?? null)
+            ? Carbon::parse($data['time_average_moving'])
+            : ($timeB ? TravelTimeFormula::standardArrival($timeB, $movingMinutes, $timeC) : null);
         $sheet->setCellValue("H{$row}", $averageArrival ? $averageArrival->format('d/m/Y H:i') : '');
         $warehouseEntryMinutes = array_key_exists('time_warehouse_entry', $data)
             ? ($data['time_warehouse_entry'] !== null ? (int) $data['time_warehouse_entry'] : null)
