@@ -13,6 +13,7 @@ use App\Enums\VehicleType;
 use App\Filament\Pages\VehicleDispatchBoard;
 use App\Filament\Resources\Trips\Actions\CreateBdscTripAction;
 use App\Filament\Resources\VehicleMaintenanceJobs\Pages\ListVehicleMaintenanceJobs;
+use App\Filament\Resources\VehicleMaintenanceSchedules\Pages\ListVehicleMaintenanceSchedules;
 use App\Models\DriverShift;
 use App\Models\Location;
 use App\Models\Trip;
@@ -458,4 +459,9 @@ test('completing a scheduled job modal previews the next occurrence', function (
             expect($html)->toContain('sẽ tự tạo công việc và chuyến BDSC')
                 ->toContain('~60.000 km');
         });
+});
+
+test('maintenance job and schedule lists have no create button', function () {
+    Livewire::test(ListVehicleMaintenanceJobs::class)->assertActionDoesNotExist('create');
+    Livewire::test(ListVehicleMaintenanceSchedules::class)->assertActionDoesNotExist('create');
 });
