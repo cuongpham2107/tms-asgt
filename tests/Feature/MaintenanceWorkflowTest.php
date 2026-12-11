@@ -310,3 +310,64 @@ test('bdsc trips without a job are unaffected', function () {
 
     expect(VehicleMaintenanceJob::count())->toBe(0);
 });
+
+test('completing a standalone job records cost and km without spawning anything', function () {
+    $job = makeRepairJob();
+
+    maintenanceService()->completeJob($job, [
+        'completed_at' => today()->toDateString(),
+        'km_at_service' => 50120,
+        'actual_cost' => 3500000,
+        'garage' => 'Garage Hà Nội',
+        'technician' => 'Anh Tùng',
+    ], $this->admin->id);
+
+    $job->refresh();
+    expect($job->status)->toBe(MaintenanceJobStatus::Completed)
+        ->and($job->completed_at)->not->toBeNull()
+        ->and((float) $job->km_at_service)->toBe(50120.0)
+        ->and($job->actual_cost)->toBe(3500000)
+        ->and(VehicleMaintenanceJob::count())->toBe(1)
+        ->and(Trip::count())->toBe(1);
+});
+
+test('completing a scheduled job resets the schedule and spawns exactly one next job and trip', function () {
+    $schedule = maintenanceService()->createScheduleWithFirstJob([
+        'vehicle_id' => $this->vehicle->id,
+        'name' => 'Bảo dưỡng định kỳ',
+        'job_type' => MaintenanceJobType::PeriodicMaintenance->value,
+        'trigger_type' => MaintenanceTriggerType::Both->value,
+        'km_interval' => 10000,
+        'date_interval_days' => 90,
+    ], [
+        'start_location_id' => $this->startLoc->id,
+        'end_location_id' => $this->workshop->id,
+        'first_planned_date' => today()->toDateString(),
+    ], $this->admin->id);
+
+    $first = $schedule->maintenanceJobs()->sole();
+    $completedOn = today()->addDays(3);
+
+    maintenanceService()->completeJob($first, [
+        'completed_at' => $completedOn->toDateString(),
+        'km_at_service' => 51000,
+    ], $this->admin->id);
+    maintenanceService()->completeJob($first->fresh(), [
+        'completed_at' => $completedOn->toDateString(),
+        'km_at_service' => 51000,
+    ], $this->admin->id);
+
+    $schedule->refresh();
+    $next = $schedule->maintenanceJobs()->whereKeyNot($first->id)->sole();
+    $nextDate = $completedOn->copy()->addDays(90)->toDateString();
+
+    expect($schedule->last_service_date->toDateString())->toBe($completedOn->toDateString())
+        ->and((float) $schedule->km_current)->toBe(51000.0)
+        ->and((float) $schedule->km_next_trigger)->toBe(61000.0)
+        ->and($schedule->date_next_trigger->toDateString())->toBe($nextDate)
+        ->and($first->fresh()->next_service_date->toDateString())->toBe($nextDate)
+        ->and($next->status)->toBe(MaintenanceJobStatus::Pending)
+        ->and($next->latestTrip->planned_at->toDateString())->toBe($nextDate)
+        ->and($next->latestTrip->end_location_id)->toBe($this->workshop->id)
+        ->and($next->latestTrip->driver_id)->toBeNull();
+});

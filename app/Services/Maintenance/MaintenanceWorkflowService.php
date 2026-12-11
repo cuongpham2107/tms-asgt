@@ -164,4 +164,61 @@ class MaintenanceWorkflowService
 
         return $job;
     }
+
+    /**
+     * Bước 2 của Job: nhập chi phí khi xe sửa xong. Job thuộc Lịch → đặt lại mốc và sinh lần kế tiếp.
+     *
+     * @param  array{completed_at?: string|null, km_at_service?: float|int|string|null, actual_cost?: int|null, garage?: string|null, technician?: string|null, notes?: string|null}  $data
+     */
+    public function completeJob(VehicleMaintenanceJob $job, array $data, int $userId): VehicleMaintenanceJob
+    {
+        return DB::transaction(function () use ($job, $data, $userId): VehicleMaintenanceJob {
+            $job = VehicleMaintenanceJob::query()->lockForUpdate()->findOrFail($job->id);
+
+            if ($job->status === MaintenanceJobStatus::Completed) {
+                return $job;
+            }
+
+            $completedAt = filled($data['completed_at'] ?? null)
+                ? Carbon::parse($data['completed_at'])->startOfDay()
+                : today();
+            $km = filled($data['km_at_service'] ?? null) ? (float) $data['km_at_service'] : null;
+
+            $job->update([
+                'status' => MaintenanceJobStatus::Completed,
+                'completed_at' => $completedAt,
+                'km_at_service' => $km,
+                'actual_cost' => $data['actual_cost'] ?? $job->actual_cost,
+                'garage' => $data['garage'] ?? $job->garage,
+                'technician' => $data['technician'] ?? $job->technician,
+                'notes' => $data['notes'] ?? $job->notes,
+            ]);
+
+            $schedule = $job->schedule;
+            if ($schedule === null || ! $schedule->is_active) {
+                return $job;
+            }
+
+            $baseKm = $km ?? (float) ($schedule->vehicle?->current_mileage ?? 0);
+            $next = $this->nextTriggers($schedule, $baseKm, $completedAt);
+
+            $schedule->update([
+                'last_service_date' => $completedAt->toDateString(),
+                'km_current' => $baseKm,
+                ...$next,
+            ]);
+            $job->update(['next_service_date' => $next['date_next_trigger']]);
+
+            $lastTrip = $job->latestTrip;
+            // ponytail: lịch chỉ theo km thì chưa biết ngày đến hạn → chuyến kế tiếp lấy ngày hoàn thành; cảnh báo km hằng ngày làm ở đợt sau.
+            $plannedDate = $next['date_next_trigger'] !== null ? Carbon::parse($next['date_next_trigger']) : $completedAt;
+
+            $this->spawnJobForSchedule($schedule->refresh(), [
+                'start_location_id' => $lastTrip?->start_location_id,
+                'end_location_id' => $lastTrip?->end_location_id,
+            ], $plannedDate, $userId);
+
+            return $job->refresh();
+        });
+    }
 }
