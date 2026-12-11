@@ -1146,7 +1146,8 @@ class TripExcelExportService
             $durations['raw_time_loading'] = ($durations['raw_time_loading'] ?? 0) + $timeWarehouseEntry;
             $durations['time_travel'] = $timeMoving;
             $timeWarehouseEntry = 0;
-            $averageMovingAt = $timeC->copy()->second(0)->subMinutes($timeMoving);
+            // Lưu dạng chuỗi giờ app: Carbon trong dòng bị JSON hoá (cache, xuất qua hàng đợi) sẽ thành UTC, lệch 7 giờ.
+            $averageMovingAt = $timeC->copy()->second(0)->subMinutes($timeMoving)->toDateTimeString();
         }
 
         $wholeTripWait = TripSwapTimelineService::driverWaitingMinutes(

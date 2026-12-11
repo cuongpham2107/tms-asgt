@@ -25,6 +25,7 @@ use App\Models\Trip;
 use App\Models\TripCheckpoint;
 use App\Models\User;
 use App\Models\Vehicle;
+use App\Services\Export\TripExcelBatchExportService;
 use App\Services\Export\TripExcelExportService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -634,4 +635,14 @@ it('keeps the asg average moving time in local time on the statistics page', fun
     ])->instance()->getBaseFilteredRows();
 
     expect($rows->firstWhere('code', 'ASG-5338')['time_average_moving'] ?? null)->toBe('2026-12-11 04:03:00');
+});
+
+it('keeps the asg average moving time in local time when a queued export stores rows as json', function () {
+    exportAsgYardWaitRow('ASG');
+
+    $rows = (new TripExcelExportService)->getTripSummaryRows(Trip::query())
+        ->map(fn (array $row): array => TripExcelBatchExportService::serializeRowForJson($row));
+    $stored = json_decode(json_encode($rows->all(), JSON_THROW_ON_ERROR), true);
+
+    expect(collect($stored)->firstWhere('code', 'ASG-5338')['time_average_moving'] ?? null)->toBe('2026-12-11 04:03:00');
 });
