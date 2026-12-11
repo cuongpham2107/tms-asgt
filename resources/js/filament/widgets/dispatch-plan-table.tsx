@@ -41,6 +41,10 @@ interface PlanRow {
     minutesLeft: number | null;
     /** Giờ đóng hàng thuộc ngày trước hôm nay mà vẫn chưa gán: tô vàng cảnh báo. */
     isPastDay: boolean;
+    /** Đã gán lái, xe nhưng tài xế chưa bấm bắt đầu chuyến: còn ở bảng, không gán lại. */
+    isAssigned: boolean;
+    vehiclePlate: string | null;
+    driverName: string | null;
 }
 
 interface Configuration {
@@ -113,11 +117,11 @@ function formatCountdown(minutes: number): string {
 
 /** Giờ đóng hàng dự kiến còn ở tương lai: đơn đang là kế hoạch. */
 function isPlanned(row: Snapshot<PlanRow>): boolean {
-    return row.minutesLeft !== null && row.minutesLeft > 0;
+    return !row.isAssigned && row.minutesLeft !== null && row.minutesLeft > 0;
 }
 
 function isOverdue(row: Snapshot<PlanRow>): boolean {
-    return row.minutesLeft !== null && row.minutesLeft <= 0;
+    return !row.isAssigned && row.minutesLeft !== null && row.minutesLeft <= 0;
 }
 
 type SortKey = "time" | "order" | "status" | "area" | "customer" | "route" | "load";
@@ -144,7 +148,7 @@ function sortValue(row: Snapshot<PlanRow>, key: SortKey): string | number {
         case "order":
             return row.orderCode;
         case "status":
-            return isOverdue(row) ? 0 : isPlanned(row) ? 2 : 1;
+            return row.isAssigned ? 3 : isOverdue(row) ? 0 : isPlanned(row) ? 2 : 1;
         case "area":
             return row.areaCode ?? "";
         case "customer":
@@ -222,25 +226,32 @@ const PlanRowView = memo(function PlanRowView({
             }`}
         >
             <td className={`${CELL} text-center`}>
-                <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => onAssign(row.id)}
-                    className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-primary-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-primary-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600 active:translate-y-px disabled:cursor-wait disabled:opacity-60"
-                >
-                    {isLoading ? (
-                        <svg aria-hidden="true" className="h-3.5 w-3.5 animate-spin" viewBox="0 0 24 24" fill="none">
-                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 0 1 8-8V0C5.373 0 0 5.373 0 12h4Z" />
-                        </svg>
-                    ) : (
-                        <svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor" className="h-3.5 w-3.5">
-                            <path d="M6.5 3c-1.051 0-2.093.04-3.125.117A1.49 1.49 0 0 0 2 4.607V10.5h9V4.606c0-.771-.59-1.43-1.375-1.489A41.568 41.568 0 0 0 6.5 3ZM2 12v2.5A1.5 1.5 0 0 0 3.5 16h.041a3 3 0 0 1 5.918 0h.791a.75.75 0 0 0 .75-.75V12H2Z" />
-                            <path d="M6.5 18a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM13.25 5a.75.75 0 0 0-.75.75v8.514a3.001 3.001 0 0 1 4.893 1.44c.37-.275.607-.714.607-1.204V9.5a.75.75 0 0 0-.164-.468L15.36 5.282A.75.75 0 0 0 14.775 5H13.25ZM14.5 18a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z" />
-                        </svg>
-                    )}
-                    Gán lái, xe
-                </button>
+                {row.isAssigned ? (
+                    <div className="whitespace-nowrap text-xs leading-tight">
+                        <div className="font-mono font-semibold text-gray-950 dark:text-white">{row.vehiclePlate ?? "—"}</div>
+                        <div className="mt-0.5 text-gray-500 dark:text-gray-400">{row.driverName ?? "Chưa có lái"}</div>
+                    </div>
+                ) : (
+                    <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => onAssign(row.id)}
+                        className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-primary-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-primary-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600 active:translate-y-px disabled:cursor-wait disabled:opacity-60"
+                    >
+                        {isLoading ? (
+                            <svg aria-hidden="true" className="h-3.5 w-3.5 animate-spin" viewBox="0 0 24 24" fill="none">
+                                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 0 1 8-8V0C5.373 0 0 5.373 0 12h4Z" />
+                            </svg>
+                        ) : (
+                            <svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor" className="h-3.5 w-3.5">
+                                <path d="M6.5 3c-1.051 0-2.093.04-3.125.117A1.49 1.49 0 0 0 2 4.607V10.5h9V4.606c0-.771-.59-1.43-1.375-1.489A41.568 41.568 0 0 0 6.5 3ZM2 12v2.5A1.5 1.5 0 0 0 3.5 16h.041a3 3 0 0 1 5.918 0h.791a.75.75 0 0 0 .75-.75V12H2Z" />
+                                <path d="M6.5 18a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM13.25 5a.75.75 0 0 0-.75.75v8.514a3.001 3.001 0 0 1 4.893 1.44c.37-.275.607-.714.607-1.204V9.5a.75.75 0 0 0-.164-.468L15.36 5.282A.75.75 0 0 0 14.775 5H13.25ZM14.5 18a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z" />
+                            </svg>
+                        )}
+                        Gán lái, xe
+                    </button>
+                )}
             </td>
 
             <td className={`relative w-24 whitespace-nowrap ${CELL} ps-3 text-center`}>
@@ -278,6 +289,11 @@ const PlanRowView = memo(function PlanRowView({
             </td>
 
             <td className={`${CELL} text-center`}>
+                {row.isAssigned && (
+                    <span className="inline-flex whitespace-nowrap rounded-md bg-sky-50 px-1.5 py-0.5 text-[11px] font-semibold text-sky-700 ring-1 ring-inset ring-sky-600/20 dark:bg-sky-500/10 dark:text-sky-300">
+                        Đã gán · chờ chạy
+                    </span>
+                )}
                 {isPlanned(row) && (
                     <span className="inline-flex rounded-md bg-red-600 px-1.5 py-0.5 text-[11px] font-bold text-white shadow-sm">
                         Kế hoạch

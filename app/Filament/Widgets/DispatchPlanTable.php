@@ -4,6 +4,7 @@ namespace App\Filament\Widgets;
 
 use App\Enums\OrderStatus;
 use App\Enums\OrderType;
+use App\Enums\TripStatus;
 use App\Models\Area;
 use App\Models\Order;
 use App\Models\OrderDeliveryPoint;
@@ -14,7 +15,7 @@ use Illuminate\Support\Facades\Vite;
 use Livewire\Attributes\Reactive;
 
 /**
- * Tab "Kế hoạch" ở trang Kiểm soát, do React vẽ: đơn nháp chưa gán lái, xe có giờ đóng hàng dự kiến từ hôm nay,
+ * Tab "Kế hoạch" ở trang Kiểm soát, do React vẽ: đơn nháp và đơn đã gán nhưng tài xế chưa bắt đầu chuyến, có giờ đóng hàng dự kiến từ hôm nay,
  * gom theo ngày. Bộ lọc khu vực và tìm kiếm chạy trên client; nút "Gán lái, xe" gọi action của page.
  */
 class DispatchPlanTable extends Widget
@@ -68,8 +69,13 @@ class DispatchPlanTable extends Widget
         $now = now();
 
         return Order::query()
-            ->with(['area', 'customer', 'pickupLocation', 'deliveryPoints.location', 'createdBy'])
-            ->where('status', OrderStatus::Draft)
+            ->with(['area', 'customer', 'pickupLocation', 'deliveryPoints.location', 'createdBy', 'trip.vehicle', 'trip.driver'])
+            // Đơn nháp, hoặc đơn đã gán mà tài xế chưa bấm bắt đầu chuyến: chỉ ẩn khi chuyến đã chạy.
+            ->where(fn ($query) => $query
+                ->where('status', OrderStatus::Draft)
+                ->orWhere(fn ($query) => $query
+                    ->whereNotIn('status', [OrderStatus::Cancelled, OrderStatus::Completed])
+                    ->whereHas('trip', fn ($trip) => $trip->where('status', TripStatus::Pending))))
             ->orderBy('planned_loading_at')
             ->orderBy('id')
             ->get()
@@ -125,6 +131,9 @@ class DispatchPlanTable extends Widget
             'time' => $plannedAt?->format('H:i d/m'),
             'minutesLeft' => $plannedAt !== null ? (int) floor($now->diffInMinutes($plannedAt, false)) : null,
             'isPastDay' => $plannedAt?->lt($now->copy()->startOfDay()) ?? false,
+            'isAssigned' => $order->status !== OrderStatus::Draft,
+            'vehiclePlate' => $order->status !== OrderStatus::Draft ? $order->trip?->vehicle?->plate_number : null,
+            'driverName' => $order->status !== OrderStatus::Draft ? $order->trip?->driver?->name : null,
         ];
     }
 }

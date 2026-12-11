@@ -2,11 +2,13 @@
 
 use App\Enums\OrderStatus;
 use App\Enums\OrderType;
+use App\Enums\TripStatus;
 use App\Filament\Pages\VehicleDispatchBoard;
 use App\Filament\Widgets\DispatchPlanTable;
 use App\Models\Area;
 use App\Models\Customer;
 use App\Models\Order;
+use App\Models\Trip;
 use App\Models\User;
 use Filament\Actions\Testing\TestAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -57,6 +59,24 @@ test('tab kế hoạch hiện mọi đơn nháp, đơn đã hẹn giờ lên tr�
         ->and($rows[1]['areaCode'])->toBe('NBA')
         ->and($rows[3]['time'])->toBeNull()
         ->and($rows[3]['minutesLeft'])->toBeNull();
+});
+
+test('đơn đã gán lái, xe vẫn ở tab kế hoạch tới khi tài xế bấm bắt đầu chuyến', function () {
+    $trip = Trip::factory()->create(['status' => TripStatus::Pending]);
+    $assigned = planOrder('ASG-ASSIGNED', OrderStatus::Sent, now()->addHours(3));
+    $assigned->update(['trip_id' => $trip->id]);
+    planOrder('ASG-DRAFT', OrderStatus::Draft, now()->addHours(5));
+
+    $rows = (new DispatchPlanTable)->rows();
+
+    expect(array_column($rows, 'orderCode'))->toBe(['ASG-ASSIGNED', 'ASG-DRAFT'])
+        ->and($rows[0]['isAssigned'])->toBeTrue()
+        ->and($rows[0]['vehiclePlate'])->toBe($trip->vehicle->plate_number)
+        ->and($rows[1]['isAssigned'])->toBeFalse();
+
+    $trip->update(['status' => TripStatus::Started]);
+
+    expect(array_column((new DispatchPlanTable)->rows(), 'orderCode'))->toBe(['ASG-DRAFT']);
 });
 
 test('cấu hình chỉ gửi đơn khi React đã sẵn sàng', function () {
