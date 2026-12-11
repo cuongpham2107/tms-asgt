@@ -8,6 +8,7 @@ use App\Models\Location;
 use App\Models\Order;
 use App\Models\OrderChargeFee;
 use App\Models\OrderDeliveryPoint;
+use App\Models\RouteTravelTime;
 use App\Services\Billing\OrderChargeCalculator;
 use App\Services\Billing\TravelTimeFormula;
 use Carbon\Carbon;
@@ -55,6 +56,9 @@ class BillingStatementExporter
     private const FORMAT_TIME = 'hh:mm';
 
     private const FORMAT_DURATION = '[h]:mm';
+
+    /** @var array<string, int>|null Định mức tuyến, đọc 1 lần cho cả bảng kê. */
+    private ?array $routeBenchmarks = null;
 
     public function __construct(private readonly OrderChargeCalculator $calculator) {}
 
@@ -272,7 +276,7 @@ class BillingStatementExporter
 
         // Giờ đến / TG di chuyển / TG hạ hàng theo định mức tuyến — công thức ở TravelTimeFormula::deliveryLegs().
         $departedAt = $values['time_departed'] instanceof Carbon ? $values['time_departed'] : null;
-        $legs = TravelTimeFormula::deliveryLegs($order->pickup_location_id, $departedAt, $timelines);
+        $legs = TravelTimeFormula::deliveryLegs($order->pickup_location_id, $departedAt, $timelines, $this->routeBenchmarks ??= RouteTravelTime::activeBenchmarkMap());
         $rows = [];
 
         foreach ($points as $index => $point) {
