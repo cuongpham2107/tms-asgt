@@ -10,6 +10,7 @@ use App\Models\FeeType;
 use App\Models\FreightRate;
 use App\Models\Order;
 use App\Models\OrderCharge;
+use App\Models\RouteTravelTime;
 use App\Models\WaitingFeeRate;
 use App\Services\Export\TripExcelExportService;
 use Carbon\CarbonInterface;
@@ -25,6 +26,12 @@ use Illuminate\Support\Collection;
  */
 class OrderChargeCalculator
 {
+    /** @var array<string, Collection<int, WaitingFeeRate>> Bảng giá phí chờ theo khách + loại phụ phí, đọc 1 lần cho cả lần xuất bảng kê. */
+    private array $waitingRatesByCustomer = [];
+
+    /** @var array<string, int>|null */
+    private ?array $routeBenchmarks = null;
+
     public function __construct(private readonly TripExcelExportService $tripSummary) {}
 
     public function calculate(Order $order, ?OrderCharge $charge = null): OrderCharge
@@ -339,12 +346,13 @@ class OrderChargeCalculator
     ): array {
         $date ??= $order->planned_loading_at ?? $order->created_at ?? now();
 
-        $rates = WaitingFeeRate::query()
+        $day = $date->toDateString();
+        $rates = ($this->waitingRatesByCustomer["{$charge->customer_id}:{$charge->surcharge_type}"] ??= WaitingFeeRate::query()
             ->where('customer_id', $charge->customer_id)
             ->where('surcharge_type', $charge->surcharge_type)
-            ->where(fn (Builder $q) => $q->whereNull('effective_from')->orWhereDate('effective_from', '<=', $date->toDateString()))
-            ->where(fn (Builder $q) => $q->whereNull('effective_to')->orWhereDate('effective_to', '>=', $date->toDateString()))
-            ->get()
+            ->get())
+            ->filter(fn (WaitingFeeRate $rate): bool => ($rate->effective_from === null || $rate->effective_from->toDateString() <= $day)
+                && ($rate->effective_to === null || $rate->effective_to->toDateString() >= $day))
             ->filter(fn (WaitingFeeRate $rate): bool => $rate->tierFor($charge->chargeable_tonnage) !== null)
             ->sortBy(fn (WaitingFeeRate $rate): array => [
                 $rate->waiting_mode !== WaitingFeeRate::MODE_NORMAL,
@@ -404,7 +412,7 @@ class OrderChargeCalculator
             // Hạ hàng tính phí = chờ vào kho (vượt định mức tuyến) + hạ hàng thực tế — xem TravelTimeFormula.
             $departedAt = $checkpoints->firstWhere('checkpoint_type', CheckpointType::LeftPickup)?->effectiveOccurredAt();
             $unloadingLegs = array_column(
-                TravelTimeFormula::deliveryLegs($order->pickup_location_id, $departedAt, $points),
+                TravelTimeFormula::deliveryLegs($order->pickup_location_id, $departedAt, $points, $this->routeBenchmarks ??= RouteTravelTime::activeBenchmarkMap()),
                 'billable_unloading',
             );
 
