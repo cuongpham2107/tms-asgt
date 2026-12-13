@@ -205,7 +205,10 @@ class ShiftKmCalculatorService
 
     private function recordOrderLoadedKm(DriverShift $shift): void
     {
-        $checkpoints = TripCheckpoint::where('shift_id', $shift->id)
+        // Lấy mọi mốc của đơn, không chỉ mốc trong ca: đơn đảo lái giữa chừng có mốc ở nhiều ca.
+        $orderIds = TripCheckpoint::where('shift_id', $shift->id)->whereNotNull('order_id')->distinct()->select('order_id');
+
+        $checkpoints = TripCheckpoint::whereIn('order_id', $orderIds)
             ->whereIn('checkpoint_type', ['arrived_pickup', 'completed'])
             ->whereNotNull('order_id')
             ->whereNotNull('km_reading')

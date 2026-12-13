@@ -176,12 +176,7 @@ class TripKmSplitService
 
         $activeOrderIds = collect($preloadedIds->values());
 
-        $completedCounts = [];
-        foreach ($events as $event) {
-            if ($event->getRawOriginal('checkpoint_type') === 'completed') {
-                $completedCounts[$event->order_id] = ($completedCounts[$event->order_id] ?? 0) + 1;
-            }
-        }
+        $completedCounts = OrderLoadedKm::expectedCompletions($events);
         $completedSeen = [];
 
         $ranges = [];

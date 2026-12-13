@@ -2,7 +2,9 @@
 
 namespace App\Services\Km;
 
+use App\Enums\OrderStatus;
 use App\Models\Order;
+use App\Models\OrderDeliveryPoint;
 use App\Models\TripCheckpoint;
 use Illuminate\Support\Collection;
 
@@ -42,5 +44,39 @@ class OrderLoadedKm
         foreach (self::fromCheckpoints($checkpoints) as $orderId => $loadedKm) {
             Order::query()->where('id', $orderId)->update(['loaded_km' => $loadedKm]);
         }
+    }
+
+    /**
+     * Số mốc Hoàn thành một đơn phải có thì mới hết hàng trên xe. Đơn chưa hoàn thành còn chở hàng
+     * cho tới khi đủ số điểm giao; đơn đã hoàn thành lấy số mốc thực có (đơn cũ có thể thiếu mốc).
+     *
+     * @param  Collection<int, TripCheckpoint>  $checkpoints  mốc arrived_pickup / completed có order_id
+     * @return array<int, int> order_id => số mốc Hoàn thành cần có
+     */
+    public static function expectedCompletions(Collection $checkpoints): array
+    {
+        $expected = $checkpoints
+            ->filter(fn (TripCheckpoint $cp): bool => $cp->getRawOriginal('checkpoint_type') === 'completed')
+            ->countBy(fn (TripCheckpoint $cp): int => (int) $cp->order_id)
+            ->all();
+
+        if ($expected === []) {
+            return [];
+        }
+
+        $pointCounts = OrderDeliveryPoint::query()
+            ->whereIn('order_id', Order::query()
+                ->whereIn('id', array_keys($expected))
+                ->where('status', '!=', OrderStatus::Completed->value)
+                ->select('id'))
+            ->groupBy('order_id')
+            ->selectRaw('order_id, count(*) as aggregate')
+            ->pluck('aggregate', 'order_id');
+
+        foreach ($pointCounts as $orderId => $pointCount) {
+            $expected[(int) $orderId] = max($expected[(int) $orderId], (int) $pointCount);
+        }
+
+        return $expected;
     }
 }

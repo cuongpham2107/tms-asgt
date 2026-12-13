@@ -3,7 +3,6 @@
 namespace App\Services\Km;
 
 use App\Enums\TripStatus;
-use App\Models\Order;
 use App\Models\Trip;
 use App\Models\TripCheckpoint;
 
@@ -61,13 +60,8 @@ class TripKmCalculatorService
         $totalLoadedKm = 0;
         $prevKm = $startKm;
 
-        // Count completed events per order — support multi-delivery-point orders
-        $completedCounts = [];
-        foreach ($events as $evt) {
-            if ($evt->getRawOriginal('checkpoint_type') === 'completed') {
-                $completedCounts[$evt->order_id] = ($completedCounts[$evt->order_id] ?? 0) + 1;
-            }
-        }
+        // Đơn nhiều điểm giao chỉ hết hàng khi đủ số mốc Hoàn thành cần có
+        $completedCounts = OrderLoadedKm::expectedCompletions($events);
         $completedSeen = [];
 
         foreach ($events as $event) {
