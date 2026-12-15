@@ -677,6 +677,8 @@ test('operations KPI chart computes the 5 per-trip and per-day indicators and ho
 
     $makeHhhkTrip($company, '2026-11-28 09:00:00', '2026-11-28 11:30:00', 100, 3_000_000); // 150 phút
     $makeHhhkTrip($rentNormal, '2026-11-27 09:00:00', '2026-11-27 10:30:00', 40, 1_000_000); // 90 phút
+    // Chuyến chạy rỗng xe nhà: góp km vào chỉ số 5 nhưng không tính là chuyến hàng
+    Trip::factory()->create(['vehicle_id' => $company->id, 'status' => TripStatus::Completed, 'is_empty_run' => true, 'started_at' => Carbon::parse('2026-11-28 12:00:00'), 'total_km' => 20]);
     // Xe thuê đặc biệt không tính vào chỉ số 2
     Trip::factory()->create(['vehicle_id' => $rentCold->id, 'status' => TripStatus::Completed, 'started_at' => Carbon::parse('2026-11-26 09:00:00')]);
     $makeOrder('EXT-1', OrderType::External, $customerB);
@@ -693,7 +695,7 @@ test('operations KPI chart computes the 5 per-trip and per-day indicators and ho
         ->and($latest[1])->toBe(round(1 / 28, 2))          // 1 chuyến thuê thường / 28 ngày
         ->and($latest[2])->toBe(2.0)                       // 4.000.000 / 2 chuyến / 1.000.000
         ->and($latest[3])->toBe(round(2 / 28, 2))          // 2 đơn hàng ngoài / 28 ngày
-        ->and($latest[4])->toBe(10.0);                     // 100 km / 1 chuyến xe nhà / 10
+        ->and($latest[4])->toBe(12.0);                     // (100 km + 20 km chạy rỗng) / 1 chuyến hàng xe nhà / 10
 
     $widget->filters = ['period' => 'month', 'customer_id' => $customerA->id];
     $filtered = (fn (): array => $this->getData())->call($widget);
@@ -708,5 +710,11 @@ test('operations KPI chart computes the 5 per-trip and per-day indicators and ho
 
     Livewire::test(OperationsKpiTrendChartWidget::class)
         ->assertStatus(200)
-        ->assertSee('2h 0p/chuyến HHHK');
+        ->assertSee('2h 0p/chuyến HHHK')
+        ->assertSee('Khách A')
+        ->assertDontSeeHtml('wire:poll')
+        ->set('filters.customer_id', $customerA->id)
+        ->assertStatus(200)
+        ->assertSee('0,0 đơn hàng ngoài/ngày', false)
+        ->assertHasNoErrors();
 });

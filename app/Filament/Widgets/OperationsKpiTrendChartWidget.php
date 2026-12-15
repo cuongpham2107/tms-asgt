@@ -42,6 +42,9 @@ class OperationsKpiTrendChartWidget extends ChartWidget
 
     protected int|string|array $columnSpan = 'full';
 
+    /** Truy vấn tới 3 năm dữ liệu nên không tự tải lại mỗi 5 giây như widget mặc định. */
+    protected ?string $pollingInterval = null;
+
     private const REVENUE_DIVISOR = 1_000_000;
 
     private const KM_DIVISOR = 10;
@@ -73,7 +76,6 @@ class OperationsKpiTrendChartWidget extends ChartWidget
             Select::make('customer_id')
                 ->label('Khách hàng')
                 ->options(fn (): array => Customer::query()->orderBy('name')->pluck('name', 'id')->all())
-                ->searchable()
                 ->placeholder('Tất cả'),
             Select::make('order_type')
                 ->label('Loại đơn')
@@ -82,12 +84,10 @@ class OperationsKpiTrendChartWidget extends ChartWidget
             Select::make('pickup_location_id')
                 ->label('Điểm đi')
                 ->options(fn (): array => Location::query()->orderBy('name')->pluck('name', 'id')->all())
-                ->searchable()
                 ->placeholder('Tất cả'),
             Select::make('delivery_location_id')
                 ->label('Điểm đến')
                 ->options(fn (): array => Location::query()->orderBy('name')->pluck('name', 'id')->all())
-                ->searchable()
                 ->placeholder('Tất cả'),
         ]);
     }
@@ -110,7 +110,7 @@ class OperationsKpiTrendChartWidget extends ChartWidget
             '<div class="text-xs text-gray-600 dark:text-gray-300">Kỳ hiện tại: '.e(implode(' · ', $bits)).'</div>'
             .'<div class="mt-0.5 text-[11px] text-gray-400 dark:text-gray-500">'
             .'① Bắt đầu chuyến → giao xong điểm cuối (giờ) · ② Xe thuê thường + ANHK, không tính xe đặc biệt · '
-            .'③ Cước HHHK ÷ chuyến HHHK ÷ 1.000.000 · ⑤ Km xe nhà ÷ chuyến xe nhà ÷ 10 · Không tính chuyến huỷ, chưa chạy, chạy rỗng</div>'
+            .'③ Cước HHHK ÷ chuyến HHHK ÷ 1.000.000 · ⑤ Tổng km xe nhà (có hàng + không hàng, gồm cả chạy rỗng) ÷ chuyến hàng xe nhà ÷ 10 · Không tính chuyến huỷ, chưa chạy</div>'
         );
     }
 
@@ -133,13 +133,23 @@ class OperationsKpiTrendChartWidget extends ChartWidget
                 continue;
             }
 
+            $ownerType = $trip->getAttribute('owner_type');
+
+            // Chuyến chạy rỗng chỉ góp km vào chỉ số ⑤ (km xe nhà), không tính là một chuyến hàng.
+            if ($trip->is_empty_run) {
+                if ($ownerType === VehicleOwnerType::Company->value) {
+                    $sums['company_km'][$idx] += max(0.0, (float) $trip->total_km);
+                }
+
+                continue;
+            }
+
             if ($trip->has_hhhk) {
                 $sums['hhhk_trips'][$idx]++;
                 $sums['hhhk_minutes'][$idx] += $operatingTimes[$trip->id] ?? 0.0;
                 $sums['hhhk_revenue'][$idx] += $revenueByTrip[$trip->id] ?? 0.0;
             }
 
-            $ownerType = $trip->getAttribute('owner_type');
             if ($ownerType === VehicleOwnerType::Rent->value
                 && in_array($trip->getAttribute('rented_vehicle_type'), [VehicleType::Normal->value, VehicleType::AviationSecurity->value], true)) {
                 $sums['rent_trips'][$idx]++;
@@ -261,7 +271,6 @@ class OperationsKpiTrendChartWidget extends ChartWidget
         return Trip::query()
             ->leftJoin('vehicles', 'vehicles.id', '=', 'trips.vehicle_id')
             ->whereNotIn('trips.status', [TripStatus::Pending->value, TripStatus::Cancelled->value])
-            ->where('trips.is_empty_run', false)
             ->where(function (Builder $q) use ($windowStart, $windowEnd): void {
                 $q->where(fn (Builder $sq) => $sq->where('trips.started_at', '>=', $windowStart)->where('trips.started_at', '<', $windowEnd))
                     ->orWhere(fn (Builder $sq) => $sq->whereNull('trips.started_at')->where('trips.completed_at', '>=', $windowStart)->where('trips.completed_at', '<', $windowEnd))
@@ -274,6 +283,7 @@ class OperationsKpiTrendChartWidget extends ChartWidget
                 'trips.completed_at',
                 'trips.created_at',
                 'trips.total_km',
+                'trips.is_empty_run',
                 'vehicles.type as owner_type',
                 'vehicles.vehicle_type as rented_vehicle_type',
             ])
