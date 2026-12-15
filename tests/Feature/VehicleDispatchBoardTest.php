@@ -2447,3 +2447,34 @@ test('getDutyDriverRows computes driver wait time from last non-end button press
 
     expect($page->getDutyDriverRows()->pluck('id')->all())->toBe([$idleDriver->id, $busyDriver->id]);
 });
+
+test('driver who moved to another vehicle only shows on the latest vehicle and the old one becomes Chờ chạy', function () {
+    $this->travelTo(now()->setTime(14, 0));
+    $driver = User::factory()->create(['name' => 'Lê Văn Hưng']);
+
+    $oldVehicle = Vehicle::factory()->create(['plate_number' => '20C-OLD-01', 'type' => VehicleOwnerType::Company, 'is_active' => true]);
+    Trip::factory()->create([
+        'vehicle_id' => $oldVehicle->id,
+        'driver_id' => $driver->id,
+        'status' => TripStatus::Completed,
+        'started_at' => now()->subHours(3),
+        'completed_at' => now()->subHours(2),
+        'end_km' => 1000,
+    ]);
+
+    $newVehicle = Vehicle::factory()->create(['plate_number' => '20H-NEW-01', 'type' => VehicleOwnerType::Company, 'is_active' => true]);
+    Trip::factory()->create([
+        'vehicle_id' => $newVehicle->id,
+        'driver_id' => $driver->id,
+        'status' => TripStatus::ArrivedPickup,
+        'started_at' => now()->subHour(),
+    ]);
+
+    $rows = collect((new VehicleDispatchBoard)->getGroupedVehicles())
+        ->flatMap(fn (array $group) => $group['vehicles'])
+        ->keyBy('plate_number');
+
+    expect(VehicleDispatchBoard::getDriverName($rows['20C-OLD-01']))->toBe('—')
+        ->and(VehicleDispatchBoard::getTripStatusLabel($rows['20C-OLD-01']))->toBe('Chờ chạy')
+        ->and(VehicleDispatchBoard::getDriverName($rows['20H-NEW-01']))->toBe('Lê Văn Hưng');
+});

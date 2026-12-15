@@ -96,6 +96,10 @@ trait HasVehicleDispatchRows
             $vehicle->freezeActiveTrip();
         }
 
+        if (! $isRent) {
+            VehicleDispatchBoard::markSupersededShiftDrivers($vehicles);
+        }
+
         // Sheet Xe thuê: mỗi chuyến 1 dòng (không gộp theo biển số).
         if ($isRent) {
             $vehicles = $vehicles

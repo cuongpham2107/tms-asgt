@@ -954,12 +954,11 @@ class VehicleDispatchBoard extends Page implements HasTable
 
     /**
      * Xe đang rảnh (không có chuyến hoạt động) nhưng đã sẵn sàng nhận lệnh trong ca hiện tại:
-     * hoặc đã hoàn thành ít nhất 1 chuyến trong ca, hoặc đã có tài xế chọn xe này khi vào ca trên app.
+     * xe đang có lái trong ca (lái đã chạy xe này trong ca hoặc chọn xe khi vào ca, và chưa chuyển sang xe khác).
      */
     public static function isReadyInShift(Vehicle $record): bool
     {
-        return self::getLatestCompletedTripInShift($record) !== null
-            || self::getSelectedShiftDriver($record) !== null;
+        return self::getShiftDriver($record) !== null;
     }
 
     public static function getTripStatusLabel(Vehicle $record): string
@@ -1931,6 +1930,11 @@ class VehicleDispatchBoard extends Page implements HasTable
      */
     public static function getShiftDriver(Vehicle $record): ?User
     {
+        // Lái xe đã chuyển sang xe khác (xem markSupersededShiftDrivers): xe này coi như không có lái.
+        if ($record->getAttributes()['shift_driver_superseded'] ?? false) {
+            return null;
+        }
+
         $activeTrip = $record->active_trip;
 
         if ($activeTrip?->is_bdsc && $activeTrip->driver !== null) {
@@ -1952,6 +1956,68 @@ class VehicleDispatchBoard extends Page implements HasTable
         }
 
         return self::getSelectedShiftDriver($record);
+    }
+
+    /**
+     * Một lái xe chỉ hiện ở 1 xe: xe có hoạt động gần nhất của lái đó (chuyến đang chạy ưu tiên hơn,
+     * sau đó so mốc bắt đầu chuyến / hoàn thành chuyến / vào ca). Các xe còn lại bị đánh dấu không có lái.
+     *
+     * @param  iterable<Vehicle>  $vehicles
+     */
+    public static function markSupersededShiftDrivers(iterable $vehicles): void
+    {
+        $winners = [];
+
+        foreach ($vehicles as $vehicle) {
+            $driver = self::getShiftDriver($vehicle);
+
+            if ($driver === null) {
+                continue;
+            }
+
+            $rank = self::shiftDriverActivityRank($vehicle, $driver);
+            $current = $winners[$driver->id] ?? null;
+
+            if ($current !== null && $current['rank'] >= $rank) {
+                $vehicle->setAttribute('shift_driver_superseded', true);
+
+                continue;
+            }
+
+            if ($current !== null) {
+                $current['vehicle']->setAttribute('shift_driver_superseded', true);
+            }
+            $winners[$driver->id] = ['rank' => $rank, 'vehicle' => $vehicle];
+        }
+    }
+
+    /**
+     * @return array{0: int, 1: int} [đang chạy chuyến (1/0), timestamp hoạt động gần nhất của lái trên xe]
+     */
+    private static function shiftDriverActivityRank(Vehicle $vehicle, User $driver): array
+    {
+        $activeTrip = $vehicle->active_trip;
+        $isRunning = 0;
+        $times = [];
+
+        if ($activeTrip !== null && $activeTrip->driver_id === $driver->id) {
+            $status = $activeTrip->status instanceof TripStatus ? $activeTrip->status : TripStatus::tryFrom((string) $activeTrip->status);
+            $isRunning = in_array($status, [TripStatus::Pending, TripStatus::Completed, TripStatus::Cancelled, TripStatus::Delivered], true) ? 0 : 1;
+            $times[] = ($activeTrip->started_at ?? $activeTrip->created_at)?->getTimestamp();
+        }
+
+        $completedTrip = self::getLatestCompletedTripInShift($vehicle);
+        if ($completedTrip !== null && $completedTrip->driver_id === $driver->id) {
+            $times[] = ($completedTrip->completed_at ?? $completedTrip->updated_at)?->getTimestamp();
+        }
+
+        if (self::getSelectedShiftDriver($vehicle)?->id === $driver->id) {
+            $times[] = $vehicle->selectedShifts
+                ->where('driver_id', $driver->id)
+                ->max(fn (DriverShift $shift): int => $shift->start_time?->getTimestamp() ?? 0);
+        }
+
+        return [$isRunning, (int) max([0, ...array_filter($times)])];
     }
 
     private static function getSelectedShiftDriver(Vehicle $record): ?User
@@ -2083,9 +2149,11 @@ class VehicleDispatchBoard extends Page implements HasTable
         } elseif (
             // Xe công ty — Ưu tiên 1: điểm đến của các đơn trong chuyến đang chạy
             // (chuyến đã kết thúc/đã huỷ thì không dùng điểm đến nữa để rơi sang GPS/điểm trực).
+            // Đã giao xong điểm cuối (Delivered) mà chưa bấm Kết thúc: xe có thể chạy rỗng đi nơi khác -> theo GPS.
             $activeTrip !== null
             && $activeTrip->status !== TripStatus::Cancelled
             && $activeTrip->status !== TripStatus::Completed
+            && ! self::isDeliveredAwaitingEnd($activeTrip)
             && ! $activeTrip->hasEnded()
         ) {
             $destStation = self::resolveStationFromTripDestination($activeTrip);

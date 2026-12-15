@@ -198,3 +198,18 @@ test('xe thuê chưa có điểm đến fallback theo điểm đi thay vì rơi 
 
     expect(VehicleDispatchBoard::resolveVehicleLocationGroup($rowVehicle))->toBe('BN');
 });
+
+test('đã giao xong điểm cuối mà chưa kết thúc chuyến thì gộp theo GPS, không theo điểm đến', function () {
+    $pickup = dispatchLocation('PICK-DLV', 'Yên Phong, Bắc Ninh');
+    $deliveryNB = dispatchLocation('DEL-NB', 'Nội Bài, Hà Nội', 'NBA');
+
+    $vehicle = dispatchVehicleWithGps('99H-GROUP-DLV', 'Tam Đa, Bắc Ninh');
+    $trip = dispatchTrip($vehicle, TripStatus::Delivered);
+    dispatchOrder($trip, $pickup, $deliveryNB, 'ORD-GROUP-DLV');
+
+    expect(VehicleDispatchBoard::resolveVehicleLocationGroup(dispatchVehicle($vehicle)))->toBe('BN');
+
+    $trip->update(['status' => TripStatus::ArrivedDelivery]);
+
+    expect(VehicleDispatchBoard::resolveVehicleLocationGroup(dispatchVehicle($vehicle->fresh())))->toBe('NB');
+});

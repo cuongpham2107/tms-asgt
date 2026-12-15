@@ -144,7 +144,8 @@ class TripsTable extends BaseTable
                     ->toggleable(),
                 TextColumn::make('gps_speed')
                     ->label('Tốc độ')
-                    ->state(fn (Trip $record): string => $record->vehicle?->gps_speed !== null
+                    // Chuyến đã hoàn thành: để trống, không hiện dữ liệu GPS realtime của xe.
+                    ->state(fn (Trip $record): string => $record->status !== TripStatus::Completed && $record->vehicle?->gps_speed !== null
                         ? number_format((float) $record->vehicle->gps_speed, 1).' km/h'
                         : '—'),
 
@@ -155,8 +156,9 @@ class TripsTable extends BaseTable
                     ->color(fn (Trip $record): string => ($record->vehicle?->gps_lat && $record->vehicle?->gps_lng) ? 'info' : 'gray')
                     ->icon(fn (Trip $record): ?string => ($record->vehicle?->gps_lat && $record->vehicle?->gps_lng) ? 'heroicon-o-map-pin' : null)
                     ->placeholder('—')
-                    ->state(fn (Trip $record): ?string => ($record->vehicle?->gps_lat && $record->vehicle?->gps_lng) ? 'Xem bản đồ' : null)
-                    ->tooltip(fn (Trip $record): ?string => $record->vehicle?->gps_address)
+                    ->state(fn (Trip $record): ?string => $record->status !== TripStatus::Completed && $record->vehicle?->gps_lat && $record->vehicle?->gps_lng ? 'Xem bản đồ' : null)
+                    ->tooltip(fn (Trip $record): ?string => $record->status !== TripStatus::Completed ? $record->vehicle?->gps_address : null)
+                    ->disabledClick(fn (Trip $record): bool => $record->status === TripStatus::Completed)
                     ->action(
                         Action::make('select')
                             ->modal()
