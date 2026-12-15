@@ -638,8 +638,8 @@ test('operations KPI chart computes the 5 per-trip and per-day indicators and ho
     $customerA = Customer::create(['code' => 'KPI-A', 'name' => 'Khách A', 'is_active' => true]);
     $customerB = Customer::create(['code' => 'KPI-B', 'name' => 'Khách B', 'is_active' => true]);
 
-    $makeOrder = function (string $code, OrderType $type, Customer $customer, ?Trip $trip = null, ?float $charge = null) use ($area): Order {
-        $order = Order::create([
+    $makeOrder = function (string $code, OrderType $type, Customer $customer, ?Trip $trip = null, ?float $weight = null) use ($area): Order {
+        return Order::create([
             'order_code' => $code,
             'type' => $type,
             'area_id' => $area->id,
@@ -647,26 +647,31 @@ test('operations KPI chart computes the 5 per-trip and per-day indicators and ho
             'status' => OrderStatus::Completed,
             'trip_id' => $trip?->id,
             'planned_loading_at' => Carbon::parse('2026-11-20 10:00:00'),
+            'total_weight' => $weight,
             'created_by' => auth()->id(),
         ]);
-        if ($charge !== null) {
-            OrderCharge::create(['order_id' => $order->id, 'customer_id' => $customer->id, 'base_price' => $charge, 'total' => $charge]);
-        }
-
-        return $order;
     };
 
-    $makeHhhkTrip = function (Vehicle $vehicle, string $start, string $done, float $km, float $charge) use ($makeOrder, $customerA): Trip {
+    // Chuyến được xét theo mốc checkpoint "Bắt đầu chuyến", không theo trips.started_at.
+    $makeTrip = function (Vehicle $vehicle, string $start, ?string $done = null, ?float $km = null, array $attributes = []): Trip {
         $trip = Trip::factory()->create([
             'vehicle_id' => $vehicle->id,
             'status' => TripStatus::Completed,
             'started_at' => Carbon::parse($start),
-            'completed_at' => Carbon::parse($done)->addHour(),
             'total_km' => $km,
+            ...$attributes,
         ]);
         TripCheckpoint::create(['trip_id' => $trip->id, 'checkpoint_type' => CheckpointType::Started, 'occurred_at' => Carbon::parse($start)]);
-        TripCheckpoint::create(['trip_id' => $trip->id, 'checkpoint_type' => CheckpointType::Completed, 'occurred_at' => Carbon::parse($done)]);
-        $makeOrder('HHHK-'.$trip->id, OrderType::Hhhk, $customerA, $trip, $charge);
+        if ($done !== null) {
+            TripCheckpoint::create(['trip_id' => $trip->id, 'checkpoint_type' => CheckpointType::Completed, 'occurred_at' => Carbon::parse($done)]);
+        }
+
+        return $trip;
+    };
+
+    $makeHhhkTrip = function (Vehicle $vehicle, string $start, ?string $done, float $km, ?float $weight) use ($makeTrip, $makeOrder, $customerA): Trip {
+        $trip = $makeTrip($vehicle, $start, $done, $km);
+        $makeOrder('HHHK-'.$trip->id, OrderType::Hhhk, $customerA, $trip, $weight);
 
         return $trip;
     };
@@ -675,14 +680,19 @@ test('operations KPI chart computes the 5 per-trip and per-day indicators and ho
     $rentNormal = Vehicle::factory()->create(['type' => VehicleOwnerType::Rent, 'vehicle_type' => VehicleType::Normal]);
     $rentCold = Vehicle::factory()->create(['type' => VehicleOwnerType::Rent, 'vehicle_type' => VehicleType::Cold]);
 
-    $makeHhhkTrip($company, '2026-11-28 09:00:00', '2026-11-28 11:30:00', 100, 3_000_000); // 150 phút
-    $makeHhhkTrip($rentNormal, '2026-11-27 09:00:00', '2026-11-27 10:30:00', 40, 1_000_000); // 90 phút
-    // Chuyến chạy rỗng xe nhà: góp km vào chỉ số 5 nhưng không tính là chuyến hàng
-    Trip::factory()->create(['vehicle_id' => $company->id, 'status' => TripStatus::Completed, 'is_empty_run' => true, 'started_at' => Carbon::parse('2026-11-28 12:00:00'), 'total_km' => 20]);
-    // Xe thuê đặc biệt không tính vào chỉ số 2
-    Trip::factory()->create(['vehicle_id' => $rentCold->id, 'status' => TripStatus::Completed, 'started_at' => Carbon::parse('2026-11-26 09:00:00')]);
-    $makeOrder('EXT-1', OrderType::External, $customerB);
-    $makeOrder('EXT-2', OrderType::External, $customerB);
+    $makeHhhkTrip($company, '2026-11-28 09:00:00', '2026-11-28 11:30:00', 100, 3_000); // 150 phút, 3.000 kg
+    $makeHhhkTrip($rentNormal, '2026-11-27 09:00:00', '2026-11-27 10:30:00', 40, null); // 90 phút, chưa có sản lượng
+    // Chưa giao xong điểm cuối: không vào mẫu số chỉ số 1, nhưng có sản lượng nên vào chỉ số 3
+    $makeHhhkTrip($rentNormal, '2026-11-27 12:00:00', null, 30, 1_000);
+    // Chạy rỗng và đi BDSC không tính vào chỉ số nào
+    $makeTrip($company, '2026-11-28 12:00:00', null, 20, ['is_empty_run' => true]);
+    $makeTrip($company, '2026-11-28 13:00:00', null, 30, ['is_empty_run' => true, 'is_bdsc' => true]);
+    // Chuyến không có checkpoint Bắt đầu không được xét dù có started_at
+    Trip::factory()->create(['vehicle_id' => $company->id, 'status' => TripStatus::Completed, 'started_at' => Carbon::parse('2026-11-28 09:00:00'), 'total_km' => 500]);
+    // Xe thuê đặc biệt không tính vào chỉ số 2; đơn hàng ngoài đếm theo mốc Bắt đầu của chuyến chở nó
+    $makeOrder('EXT-1', OrderType::External, $customerB, $makeTrip($rentCold, '2026-11-26 09:00:00'));
+    $makeOrder('EXT-2', OrderType::External, $customerB, $makeTrip($rentCold, '2026-11-26 15:00:00'));
+    $makeOrder('EXT-3', OrderType::External, $customerB); // chưa có chuyến chạy
 
     $widget = new OperationsKpiTrendChartWidget;
     $widget->filters = ['period' => 'month'];
@@ -691,11 +701,11 @@ test('operations KPI chart computes the 5 per-trip and per-day indicators and ho
 
     // Tháng 11 tính tới 28/11 15:00 kể từ 01/11 08:00 = 28 ngày
     expect($data['labels'])->toHaveCount(12)
-        ->and($latest[0])->toBe(2.0)                       // (150 + 90) / 2 chuyến = 120 phút = 2 giờ
-        ->and($latest[1])->toBe(round(1 / 28, 2))          // 1 chuyến thuê thường / 28 ngày
-        ->and($latest[2])->toBe(2.0)                       // 4.000.000 / 2 chuyến / 1.000.000
-        ->and($latest[3])->toBe(round(2 / 28, 2))          // 2 đơn hàng ngoài / 28 ngày
-        ->and($latest[4])->toBe(12.0);                     // (100 km + 20 km chạy rỗng) / 1 chuyến hàng xe nhà / 10
+        ->and($latest[0])->toBe(2.0)                                 // (150 + 90) / 2 chuyến có mốc giao xong = 2 giờ
+        ->and($latest[1])->toBe(round(2 / 28, 2))                    // 2 chuyến thuê thường / 28 ngày
+        ->and($latest[2])->toBe(round(4_000 / 2 / 28 / 1e6, 8))      // 4.000 kg / 2 chuyến có sản lượng / 28 ngày / 10^6
+        ->and($latest[3])->toBe(round(2 / 28, 2))                    // 2 đơn hàng ngoài đã chạy / 28 ngày
+        ->and($latest[4])->toBe(10.0);                               // 100 km / 1 chuyến hàng xe nhà / 10
 
     $widget->filters = ['period' => 'month', 'customer_id' => $customerA->id];
     $filtered = (fn (): array => $this->getData())->call($widget);
@@ -711,6 +721,7 @@ test('operations KPI chart computes the 5 per-trip and per-day indicators and ho
     Livewire::test(OperationsKpiTrendChartWidget::class)
         ->assertStatus(200)
         ->assertSee('2h 0p/chuyến HHHK')
+        ->assertSee('2.000 kg/chuyến HHHK có sản lượng', false)
         ->assertSee('Khách A')
         ->assertDontSeeHtml('wire:poll')
         ->set('filters.customer_id', $customerA->id)

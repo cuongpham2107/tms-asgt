@@ -14,6 +14,7 @@ use App\Models\Customer;
 use App\Models\Location;
 use App\Models\Order;
 use App\Models\Trip;
+use App\Models\TripCheckpoint;
 use App\Services\Shift\ShiftScheduleService;
 use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
 use Carbon\Carbon;
@@ -29,7 +30,8 @@ use Illuminate\Support\HtmlString;
 
 /**
  * Biểu đồ 5 đường so sánh 5 chỉ số vận hành theo tuần / tháng / quý / năm (mốc ca 8h–8h+),
- * lọc được theo khách hàng, loại đơn, điểm đi, điểm đến. Các hệ số ÷1.000.000 và ÷10 theo yêu cầu để 5 đường chung một trục.
+ * lọc được theo khách hàng, loại đơn, điểm đi, điểm đến. Các hệ số ÷1.000.000 và ÷10 theo yêu cầu.
+ * Mọi chỉ số xét chuyến theo mốc checkpoint "Bắt đầu chuyến"; chuyến chưa có mốc này không được tính.
  */
 class OperationsKpiTrendChartWidget extends ChartWidget
 {
@@ -45,7 +47,7 @@ class OperationsKpiTrendChartWidget extends ChartWidget
     /** Truy vấn tới 3 năm dữ liệu nên không tự tải lại mỗi 5 giây như widget mặc định. */
     protected ?string $pollingInterval = null;
 
-    private const REVENUE_DIVISOR = 1_000_000;
+    private const KG_DIVISOR = 1_000_000;
 
     private const KM_DIVISOR = 10;
 
@@ -59,6 +61,8 @@ class OperationsKpiTrendChartWidget extends ChartWidget
 
     /** @var list<float> */
     protected array $latestValues = [];
+
+    protected float $latestKgPerTrip = 0.0;
 
     public function getMaxHeight(): ?string
     {
@@ -95,13 +99,13 @@ class OperationsKpiTrendChartWidget extends ChartWidget
     public function getDescription(): string|Htmlable|null
     {
         $this->getCachedData();
-        [$hours, $rentTrips, $revenue, $externalOrders, $km] = $this->latestValues + [0.0, 0.0, 0.0, 0.0, 0.0];
+        [$hours, $rentTrips, $output, $externalOrders, $km] = $this->latestValues + [0.0, 0.0, 0.0, 0.0, 0.0];
         $minutes = (int) round($hours * 60);
 
         $bits = [
             '① '.intdiv($minutes, 60).'h '.($minutes % 60).'p/chuyến HHHK',
             '② '.number_format($rentTrips, 1, ',', '.').' chuyến thuê/ngày',
-            '③ '.number_format($revenue, 2, ',', '.').' tr.đ/chuyến HHHK',
+            '③ '.rtrim(rtrim(number_format($output, 8, ',', '.'), '0'), ',').' ('.number_format($this->latestKgPerTrip, 0, ',', '.').' kg/chuyến HHHK có sản lượng)',
             '④ '.number_format($externalOrders, 1, ',', '.').' đơn hàng ngoài/ngày',
             '⑤ '.number_format($km * self::KM_DIVISOR, 1, ',', '.').' km/chuyến xe nhà',
         ];
@@ -109,8 +113,9 @@ class OperationsKpiTrendChartWidget extends ChartWidget
         return new HtmlString(
             '<div class="text-xs text-gray-600 dark:text-gray-300">Kỳ hiện tại: '.e(implode(' · ', $bits)).'</div>'
             .'<div class="mt-0.5 text-[11px] text-gray-400 dark:text-gray-500">'
-            .'① Bắt đầu chuyến → giao xong điểm cuối (giờ) · ② Xe thuê thường + ANHK, không tính xe đặc biệt · '
-            .'③ Cước HHHK ÷ chuyến HHHK ÷ 1.000.000 · ⑤ Tổng km xe nhà (có hàng + không hàng, gồm cả chạy rỗng) ÷ chuyến hàng xe nhà ÷ 10 · Không tính chuyến huỷ, chưa chạy</div>'
+            .'Xét theo mốc Bắt đầu chuyến · ① Bắt đầu chuyến → giao xong điểm cuối (giờ) · ② Xe thuê thường + ANHK, không tính xe đặc biệt · '
+            .'③ Kg HHHK ÷ chuyến HHHK có sản lượng ÷ ngày ÷ 1.000.000 · ⑤ Km cả chuyến xe nhà ÷ chuyến hàng xe nhà ÷ 10 · '
+            .'Không tính chuyến chạy rỗng, đi BDSC, huỷ, chưa chạy</div>'
         );
     }
 
@@ -121,34 +126,33 @@ class OperationsKpiTrendChartWidget extends ChartWidget
         $windowStart = $buckets[0]['start'];
         $windowEnd = $buckets[$count - 1]['end'];
 
-        $sums = array_fill_keys(['hhhk_minutes', 'hhhk_trips', 'hhhk_revenue', 'rent_trips', 'external_orders', 'company_km', 'company_trips'], array_fill(0, $count, 0.0));
+        $sums = array_fill_keys(['hhhk_minutes', 'hhhk_timed_trips', 'hhhk_kg', 'hhhk_weighed_trips', 'rent_trips', 'external_orders', 'company_km', 'company_trips'], array_fill(0, $count, 0.0));
         $trips = $this->queryTrips($windowStart, $windowEnd);
         $hhhkTripIds = $trips->where('has_hhhk', true)->pluck('id')->all();
         $operatingTimes = $this->queryOperatingTimes($hhhkTripIds);
-        $revenueByTrip = $this->queryHhhkRevenue($hhhkTripIds);
+        $kgByTrip = $this->queryHhhkWeights($hhhkTripIds);
+        $tripBucket = [];
 
         foreach ($trips as $trip) {
-            $idx = $this->bucketIndex($buckets, $trip->started_at ?? $trip->completed_at ?? $trip->created_at);
+            $idx = $this->bucketIndex($buckets, $trip->getAttribute('began_at'));
             if ($idx === null) {
                 continue;
             }
-
-            $ownerType = $trip->getAttribute('owner_type');
-
-            // Chuyến chạy rỗng chỉ góp km vào chỉ số ⑤ (km xe nhà), không tính là một chuyến hàng.
-            if ($trip->is_empty_run) {
-                if ($ownerType === VehicleOwnerType::Company->value) {
-                    $sums['company_km'][$idx] += max(0.0, (float) $trip->total_km);
-                }
-
-                continue;
-            }
+            $tripBucket[$trip->id] = $idx;
 
             if ($trip->has_hhhk) {
-                $sums['hhhk_trips'][$idx]++;
-                $sums['hhhk_minutes'][$idx] += $operatingTimes[$trip->id] ?? 0.0;
-                $sums['hhhk_revenue'][$idx] += $revenueByTrip[$trip->id] ?? 0.0;
+                // Chuyến thiếu mốc giao xong điểm cuối (hoặc mốc ngược) không có thời gian khai thác nên không vào mẫu số ①.
+                if (isset($operatingTimes[$trip->id])) {
+                    $sums['hhhk_timed_trips'][$idx]++;
+                    $sums['hhhk_minutes'][$idx] += $operatingTimes[$trip->id];
+                }
+                if (($kgByTrip[$trip->id] ?? 0.0) > 0.0) {
+                    $sums['hhhk_weighed_trips'][$idx]++;
+                    $sums['hhhk_kg'][$idx] += $kgByTrip[$trip->id];
+                }
             }
+
+            $ownerType = $trip->getAttribute('owner_type');
 
             if ($ownerType === VehicleOwnerType::Rent->value
                 && in_array($trip->getAttribute('rented_vehicle_type'), [VehicleType::Normal->value, VehicleType::AviationSecurity->value], true)) {
@@ -159,32 +163,31 @@ class OperationsKpiTrendChartWidget extends ChartWidget
             }
         }
 
-        foreach ($this->queryExternalOrders($windowStart, $windowEnd) as $order) {
-            $idx = $this->bucketIndex($buckets, $order->planned_loading_at ?? $order->created_at);
-            if ($idx !== null) {
-                $sums['external_orders'][$idx]++;
-            }
+        foreach ($this->queryExternalOrderTripIds(array_keys($tripBucket)) as $tripId) {
+            $sums['external_orders'][$tripBucket[$tripId]]++;
         }
 
-        $ratio = static fn (float $a, float $b, float $divisor = 1.0): float => $b > 0 ? round($a / $b / $divisor, 2) : 0.0;
+        $ratio = static fn (float $a, float $b, float $divisor = 1.0, int $precision = 2): float => $b > 0 ? round($a / $b / $divisor, $precision) : 0.0;
         $series = array_fill(0, 5, []);
         foreach ($buckets as $i => $bucket) {
             $days = $this->elapsedDays($bucket['start'], $bucket['end']);
             // TG khai thác: hệ số 1/60 để đổi phút sang giờ.
-            $series[0][] = $ratio($sums['hhhk_minutes'][$i], $sums['hhhk_trips'][$i], 60.0);
+            $series[0][] = $ratio($sums['hhhk_minutes'][$i], $sums['hhhk_timed_trips'][$i], 60.0);
             $series[1][] = $ratio($sums['rent_trips'][$i], $days);
-            $series[2][] = $ratio($sums['hhhk_revenue'][$i], $sums['hhhk_trips'][$i], self::REVENUE_DIVISOR);
+            // Theo đúng công thức yêu cầu: kg ÷ chuyến có sản lượng ÷ ngày ÷ 10^6, nên giá trị rất nhỏ, giữ 8 chữ số thập phân.
+            $series[2][] = $ratio($sums['hhhk_kg'][$i], $sums['hhhk_weighed_trips'][$i], $days * self::KG_DIVISOR, 8);
             $series[3][] = $ratio($sums['external_orders'][$i], $days);
             $series[4][] = $ratio($sums['company_km'][$i], $sums['company_trips'][$i], self::KM_DIVISOR);
         }
 
         $this->latestValues = array_map(static fn (array $s): float => (float) end($s), $series);
+        $this->latestKgPerTrip = $ratio($sums['hhhk_kg'][$count - 1], $sums['hhhk_weighed_trips'][$count - 1]);
 
         return [
             'datasets' => [
                 $this->buildTrendLineDataset('① TG bình quân/chuyến HHHK (giờ)', $series[0], '#6366f1', 'rgba(99, 102, 241, 0.06)', false),
                 $this->buildTrendLineDataset('② Chuyến xe thuê/ngày', $series[1], '#f97316', 'rgba(249, 115, 22, 0.06)', false),
-                $this->buildTrendLineDataset('③ Sản lượng HHHK/chuyến (triệu đ)', $series[2], '#0284c7', 'rgba(2, 132, 199, 0.06)', false),
+                $this->buildTrendLineDataset('③ Kg HHHK/chuyến/ngày ÷10^6', $series[2], '#0284c7', 'rgba(2, 132, 199, 0.06)', false),
                 $this->buildTrendLineDataset('④ Đơn hàng ngoài/ngày', $series[3], '#10b981', 'rgba(16, 185, 129, 0.06)', false),
                 $this->buildTrendLineDataset('⑤ Km xe nhà/chuyến ÷10', $series[4], '#e11d48', 'rgba(225, 29, 72, 0.06)', false),
             ],
@@ -271,24 +274,29 @@ class OperationsKpiTrendChartWidget extends ChartWidget
         return Trip::query()
             ->leftJoin('vehicles', 'vehicles.id', '=', 'trips.vehicle_id')
             ->whereNotIn('trips.status', [TripStatus::Pending->value, TripStatus::Cancelled->value])
-            ->where(function (Builder $q) use ($windowStart, $windowEnd): void {
-                $q->where(fn (Builder $sq) => $sq->where('trips.started_at', '>=', $windowStart)->where('trips.started_at', '<', $windowEnd))
-                    ->orWhere(fn (Builder $sq) => $sq->whereNull('trips.started_at')->where('trips.completed_at', '>=', $windowStart)->where('trips.completed_at', '<', $windowEnd))
-                    ->orWhere(fn (Builder $sq) => $sq->whereNull('trips.started_at')->whereNull('trips.completed_at')->where('trips.created_at', '>=', $windowStart)->where('trips.created_at', '<', $windowEnd));
-            })
+            ->where('trips.is_empty_run', false)
+            ->where('trips.is_bdsc', false)
+            ->whereIn('trips.id', $this->startedCheckpoints()
+                ->select('trip_id')
+                ->groupBy('trip_id')
+                ->havingRaw('MIN(COALESCE(adjusted_at, occurred_at)) >= ? AND MIN(COALESCE(adjusted_at, occurred_at)) < ?', [$windowStart, $windowEnd]))
             ->when($this->hasOrderFilters(), fn (Builder $q) => $q->whereHas('orders', fn (Builder $oq) => $this->applyOrderFilters($oq)))
             ->select([
                 'trips.id',
-                'trips.started_at',
-                'trips.completed_at',
-                'trips.created_at',
                 'trips.total_km',
-                'trips.is_empty_run',
                 'vehicles.type as owner_type',
                 'vehicles.vehicle_type as rented_vehicle_type',
             ])
+            ->addSelect(['began_at' => $this->startedCheckpoints()
+                ->selectRaw('MIN(COALESCE(adjusted_at, occurred_at))')
+                ->whereColumn('trip_checkpoints.trip_id', 'trips.id')])
             ->withExists(['orders as has_hhhk' => fn (Builder $oq) => $this->applyOrderFilters($oq->where('orders.type', OrderType::Hhhk->value))])
             ->get();
+    }
+
+    private function startedCheckpoints(): Builder
+    {
+        return TripCheckpoint::query()->where('checkpoint_type', CheckpointType::Started->value);
     }
 
     /**
@@ -307,9 +315,9 @@ class OperationsKpiTrendChartWidget extends ChartWidget
             DB::table('trips')
                 ->leftJoin('trip_checkpoints', 'trip_checkpoints.trip_id', '=', 'trips.id')
                 ->whereIn('trips.id', $chunk)
-                ->groupBy('trips.id', 'trips.started_at')
+                ->groupBy('trips.id')
                 ->selectRaw(
-                    'trips.id, COALESCE(MIN(CASE WHEN trip_checkpoints.checkpoint_type = ? THEN COALESCE(trip_checkpoints.adjusted_at, trip_checkpoints.occurred_at) END), trips.started_at) as began_at, '
+                    'trips.id, MIN(CASE WHEN trip_checkpoints.checkpoint_type = ? THEN COALESCE(trip_checkpoints.adjusted_at, trip_checkpoints.occurred_at) END) as began_at, '
                     .'MAX(CASE WHEN trip_checkpoints.checkpoint_type = ? THEN COALESCE(trip_checkpoints.adjusted_at, trip_checkpoints.occurred_at) END) as finished_at',
                     [$started, $completed]
                 )
@@ -318,7 +326,10 @@ class OperationsKpiTrendChartWidget extends ChartWidget
                     if ($row->began_at === null || $row->finished_at === null) {
                         return;
                     }
-                    $result[(int) $row->id] = max(0.0, (float) Carbon::parse($row->began_at)->diffInMinutes(Carbon::parse($row->finished_at)));
+                    $minutes = (float) Carbon::parse($row->began_at)->diffInMinutes(Carbon::parse($row->finished_at));
+                    if ($minutes >= 0) {
+                        $result[(int) $row->id] = $minutes;
+                    }
                 });
         }
 
@@ -329,22 +340,21 @@ class OperationsKpiTrendChartWidget extends ChartWidget
      * @param  list<int>  $tripIds
      * @return array<int, float>
      */
-    private function queryHhhkRevenue(array $tripIds): array
+    private function queryHhhkWeights(array $tripIds): array
     {
         $result = [];
 
         foreach (array_chunk($tripIds, 5000) as $chunk) {
             $this->applyOrderFilters(Order::query())
-                ->join('order_charges', 'order_charges.order_id', '=', 'orders.id')
                 ->where('orders.type', OrderType::Hhhk->value)
                 ->where('orders.status', '!=', OrderStatus::Cancelled->value)
                 ->whereIn('orders.trip_id', $chunk)
                 ->groupBy('orders.trip_id')
-                ->selectRaw('orders.trip_id, SUM(order_charges.total) as revenue')
+                ->selectRaw('orders.trip_id, SUM(COALESCE(orders.total_weight, 0)) as kg')
                 ->toBase()
                 ->get()
                 ->each(function (object $row) use (&$result): void {
-                    $result[(int) $row->trip_id] = (float) $row->revenue;
+                    $result[(int) $row->trip_id] = (float) $row->kg;
                 });
         }
 
@@ -352,18 +362,26 @@ class OperationsKpiTrendChartWidget extends ChartWidget
     }
 
     /**
-     * @return Collection<int, Order>
+     * Mã chuyến của từng đơn hàng ngoài (một dòng mỗi đơn), để đếm đơn theo mốc Bắt đầu của chuyến chở nó.
+     *
+     * @param  list<int>  $tripIds
+     * @return list<int>
      */
-    private function queryExternalOrders(Carbon $windowStart, Carbon $windowEnd): Collection
+    private function queryExternalOrderTripIds(array $tripIds): array
     {
-        return $this->applyOrderFilters(Order::query())
-            ->where('orders.type', OrderType::External->value)
-            ->whereNotIn('orders.status', [OrderStatus::Draft->value, OrderStatus::Cancelled->value])
-            ->where(function (Builder $q) use ($windowStart, $windowEnd): void {
-                $q->where(fn (Builder $sq) => $sq->where('orders.planned_loading_at', '>=', $windowStart)->where('orders.planned_loading_at', '<', $windowEnd))
-                    ->orWhere(fn (Builder $sq) => $sq->whereNull('orders.planned_loading_at')->where('orders.created_at', '>=', $windowStart)->where('orders.created_at', '<', $windowEnd));
-            })
-            ->get(['orders.planned_loading_at', 'orders.created_at']);
+        $result = [];
+
+        foreach (array_chunk($tripIds, 5000) as $chunk) {
+            array_push($result, ...$this->applyOrderFilters(Order::query())
+                ->where('orders.type', OrderType::External->value)
+                ->whereNotIn('orders.status', [OrderStatus::Draft->value, OrderStatus::Cancelled->value])
+                ->whereIn('orders.trip_id', $chunk)
+                ->pluck('orders.trip_id')
+                ->map(fn ($id): int => (int) $id)
+                ->all());
+        }
+
+        return $result;
     }
 
     protected function getOptions(): array
@@ -371,7 +389,8 @@ class OperationsKpiTrendChartWidget extends ChartWidget
         return $this->dashboardChartOptions([
             'plugins' => ['tooltip' => ['mode' => 'index', 'intersect' => false]],
             'interaction' => ['mode' => 'index', 'intersect' => false],
-            'scales' => ['y' => ['ticks' => ['precision' => 1]]],
+            // Định dạng theo chữ số có nghĩa để tooltip vẫn hiện được giá trị rất nhỏ của ③.
+            'scales' => ['y' => ['ticks' => ['precision' => 1, 'format' => ['maximumSignificantDigits' => 4]]]],
         ]);
     }
 
