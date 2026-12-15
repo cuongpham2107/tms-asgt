@@ -12,6 +12,7 @@ use App\Filament\Widgets\DispatchActionRequiredWidget;
 use App\Filament\Widgets\ExternalRevenueChartWidget;
 use App\Filament\Widgets\FleetComplianceAlertWidget;
 use App\Filament\Widgets\HhhkVolumeTrendChartWidget;
+use App\Filament\Widgets\OperationsKpiTrendChartWidget;
 use App\Filament\Widgets\OperationsStatsWidget;
 use App\Filament\Widgets\OrderAreaChartWidget;
 use App\Filament\Widgets\OrderStatusChartWidget;
@@ -628,4 +629,84 @@ test('vehicle status chart counts company vehicles by live trip state', function
         ->assertSuccessful()
         ->assertSee('Chưa xong')
         ->assertSee('Theo khu vực');
+});
+
+test('operations KPI chart computes the 5 per-trip and per-day indicators and honours customer filter', function () {
+    $this->travelTo(Carbon::parse('2026-11-28 15:00:00'));
+
+    $area = Area::create(['code' => 'NBA', 'name' => 'Nội Bài', 'is_active' => true]);
+    $customerA = Customer::create(['code' => 'KPI-A', 'name' => 'Khách A', 'is_active' => true]);
+    $customerB = Customer::create(['code' => 'KPI-B', 'name' => 'Khách B', 'is_active' => true]);
+
+    $makeOrder = function (string $code, OrderType $type, Customer $customer, ?Trip $trip = null, ?float $charge = null) use ($area): Order {
+        $order = Order::create([
+            'order_code' => $code,
+            'type' => $type,
+            'area_id' => $area->id,
+            'customer_id' => $customer->id,
+            'status' => OrderStatus::Completed,
+            'trip_id' => $trip?->id,
+            'planned_loading_at' => Carbon::parse('2026-11-20 10:00:00'),
+            'created_by' => auth()->id(),
+        ]);
+        if ($charge !== null) {
+            OrderCharge::create(['order_id' => $order->id, 'customer_id' => $customer->id, 'base_price' => $charge, 'total' => $charge]);
+        }
+
+        return $order;
+    };
+
+    $makeHhhkTrip = function (Vehicle $vehicle, string $start, string $done, float $km, float $charge) use ($makeOrder, $customerA): Trip {
+        $trip = Trip::factory()->create([
+            'vehicle_id' => $vehicle->id,
+            'status' => TripStatus::Completed,
+            'started_at' => Carbon::parse($start),
+            'completed_at' => Carbon::parse($done)->addHour(),
+            'total_km' => $km,
+        ]);
+        TripCheckpoint::create(['trip_id' => $trip->id, 'checkpoint_type' => CheckpointType::Started, 'occurred_at' => Carbon::parse($start)]);
+        TripCheckpoint::create(['trip_id' => $trip->id, 'checkpoint_type' => CheckpointType::Completed, 'occurred_at' => Carbon::parse($done)]);
+        $makeOrder('HHHK-'.$trip->id, OrderType::Hhhk, $customerA, $trip, $charge);
+
+        return $trip;
+    };
+
+    $company = Vehicle::factory()->create(['type' => VehicleOwnerType::Company, 'vehicle_type' => VehicleType::Normal]);
+    $rentNormal = Vehicle::factory()->create(['type' => VehicleOwnerType::Rent, 'vehicle_type' => VehicleType::Normal]);
+    $rentCold = Vehicle::factory()->create(['type' => VehicleOwnerType::Rent, 'vehicle_type' => VehicleType::Cold]);
+
+    $makeHhhkTrip($company, '2026-11-28 09:00:00', '2026-11-28 11:30:00', 100, 3_000_000); // 150 phút
+    $makeHhhkTrip($rentNormal, '2026-11-27 09:00:00', '2026-11-27 10:30:00', 40, 1_000_000); // 90 phút
+    // Xe thuê đặc biệt không tính vào chỉ số 2
+    Trip::factory()->create(['vehicle_id' => $rentCold->id, 'status' => TripStatus::Completed, 'started_at' => Carbon::parse('2026-11-26 09:00:00')]);
+    $makeOrder('EXT-1', OrderType::External, $customerB);
+    $makeOrder('EXT-2', OrderType::External, $customerB);
+
+    $widget = new OperationsKpiTrendChartWidget;
+    $widget->filters = ['period' => 'month'];
+    $data = (fn (): array => $this->getData())->call($widget);
+    $latest = array_map(fn (array $ds) => end($ds['data']), $data['datasets']);
+
+    // Tháng 11 tính tới 28/11 15:00 kể từ 01/11 08:00 = 28 ngày
+    expect($data['labels'])->toHaveCount(12)
+        ->and($latest[0])->toBe(2.0)                       // (150 + 90) / 2 chuyến = 120 phút = 2 giờ
+        ->and($latest[1])->toBe(round(1 / 28, 2))          // 1 chuyến thuê thường / 28 ngày
+        ->and($latest[2])->toBe(2.0)                       // 4.000.000 / 2 chuyến / 1.000.000
+        ->and($latest[3])->toBe(round(2 / 28, 2))          // 2 đơn hàng ngoài / 28 ngày
+        ->and($latest[4])->toBe(10.0);                     // 100 km / 1 chuyến xe nhà / 10
+
+    $widget->filters = ['period' => 'month', 'customer_id' => $customerA->id];
+    $filtered = (fn (): array => $this->getData())->call($widget);
+
+    expect(end($filtered['datasets'][3]['data']))->toBe(0.0)
+        ->and(end($filtered['datasets'][0]['data']))->toBe(2.0);
+
+    foreach (['week', 'quarter', 'year'] as $period) {
+        $widget->filters = ['period' => $period];
+        expect((fn (): array => $this->getData())->call($widget)['labels'])->not->toBeEmpty();
+    }
+
+    Livewire::test(OperationsKpiTrendChartWidget::class)
+        ->assertStatus(200)
+        ->assertSee('2h 0p/chuyến HHHK');
 });

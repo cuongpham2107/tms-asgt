@@ -326,6 +326,7 @@
                                     'km_loaded' => 'Số Km CH',
                                     'km_empty' => 'Số Km KH',
                                     'total_km' => 'Tổng KM',
+                                    'wait_minutes' => 'Thời gian chờ',
                                 ] as $sortCol => $sortLabel)
                                     <th
                                         wire:click="sortDutyTable('{{ $sortCol }}')"
@@ -371,6 +372,12 @@
                                     <td class="border-r border-gray-100 dark:border-white/5 px-2 text-center font-mono">{{ number_format($driver->km_loaded, 1) }}</td>
                                     <td class="border-r border-gray-100 dark:border-white/5 px-2 text-center font-mono">{{ number_format($driver->km_empty, 1) }}</td>
                                     <td class="border-r border-gray-100 dark:border-white/5 px-2 text-center font-mono font-bold text-gray-900 dark:text-white">{{ number_format($driver->total_km, 1) }}</td>
+                                    <td
+                                        class="border-r border-gray-100 dark:border-white/5 px-2 text-center whitespace-nowrap {{ ($driver->wait_minutes ?? 0) >= 120 ? 'font-bold text-red-600 dark:text-red-400' : (($driver->wait_minutes ?? 0) >= 60 ? 'font-semibold text-amber-600 dark:text-amber-400' : 'text-gray-700 dark:text-gray-300') }}"
+                                        title="{{ $driver->last_pressed_at ? 'Bấm nút gần nhất lúc '.$driver->last_pressed_at->format('H:i d/m/Y') : '' }}"
+                                    >
+                                        {{ $driver->wait_minutes !== null ? \App\Filament\Pages\VehicleDispatchBoard::formatDurationMinutes($driver->wait_minutes) : '—' }}
+                                    </td>
                                     <td class="border-r border-gray-100 dark:border-white/5 px-2 text-center {{ $driver->is_stale_shift ? 'text-amber-600 dark:text-amber-400 font-medium' : 'text-gray-600 dark:text-gray-300' }}">
                                         {{ $driver->start_time ? $driver->start_time->format('H:i d/m/Y') : '—' }}
                                     </td>
@@ -395,7 +402,7 @@
                                 </tr>
                             @empty
                                 <tr>
-                                    <td colspan="12" class="py-8 text-center text-gray-500 italic">
+                                    <td colspan="13" class="py-8 text-center text-gray-500 italic">
                                         {{ trim($dutySearch) !== '' ? 'Không tìm thấy lái xe phù hợp với từ khóa.' : 'Không có lái xe nào đang trong ca trực.' }}
                                     </td>
                                 </tr>

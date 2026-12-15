@@ -24,6 +24,7 @@ use App\Models\DriverShift;
 use App\Models\Location;
 use App\Models\Order;
 use App\Models\Trip;
+use App\Models\TripCheckpoint;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\Maintenance\MaintenanceWorkflowService;
@@ -93,7 +94,7 @@ class VehicleDispatchBoard extends Page implements HasTable
     public string $dutySearch = '';
 
     #[Url]
-    public ?string $dutySortBy = null; // trip_count, km_loaded, km_empty, total_km
+    public ?string $dutySortBy = null; // trip_count, km_loaded, km_empty, total_km, wait_minutes
 
     #[Url]
     public string $dutySortDirection = 'desc'; // asc, desc
@@ -2335,9 +2336,11 @@ class VehicleDispatchBoard extends Page implements HasTable
         $this->dutyStationFilter = $value;
     }
 
+    private const DUTY_SORT_COLUMNS = ['trip_count', 'km_loaded', 'km_empty', 'total_km', 'wait_minutes'];
+
     public function sortDutyTable(string $column): void
     {
-        if (! in_array($column, ['trip_count', 'km_loaded', 'km_empty', 'total_km'], true)) {
+        if (! in_array($column, self::DUTY_SORT_COLUMNS, true)) {
             return;
         }
 
@@ -2477,6 +2480,14 @@ class VehicleDispatchBoard extends Page implements HasTable
             ->get()
             ->groupBy('driver_id');
 
+        // Lần bấm nút gần nhất của lái xe (mọi mốc trừ "Kết thúc xe") để tính thời gian ngồi chờ.
+        $lastPressByDriver = TripCheckpoint::query()
+            ->whereIn('driver_id', $driverIds)
+            ->where('checkpoint_type', '!=', CheckpointType::End->value)
+            ->groupBy('driver_id')
+            ->selectRaw('driver_id, MAX(occurred_at) as last_pressed_at')
+            ->pluck('last_pressed_at', 'driver_id');
+
         $shiftVehicleIds = $shiftsByDriver->pluck('vehicle_id')->filter()->unique()->values();
 
         $allRelevantVehicles = Vehicle::query()
@@ -2494,7 +2505,7 @@ class VehicleDispatchBoard extends Page implements HasTable
 
         $vehiclesById = $allRelevantVehicles->keyBy('id');
 
-        $rows = $drivers->map(function (User $driver) use ($shiftStart, $shiftEnd, $shiftsByDriver, $tripsByDriver, $vehiclesByDriver, $vehiclesById) {
+        $rows = $drivers->map(function (User $driver) use ($shiftStart, $shiftEnd, $shiftsByDriver, $tripsByDriver, $vehiclesByDriver, $vehiclesById, $lastPressByDriver) {
             /** @var DriverShift|null $shift */
             $shift = $shiftsByDriver->get($driver->id);
             $windowTrips = $tripsByDriver->get($driver->id, collect());
@@ -2543,6 +2554,14 @@ class VehicleDispatchBoard extends Page implements HasTable
             $driver->start_time = $shift?->start_time;
             $driver->end_time = $shift?->end_time;
 
+            // Vào ca cũng là một lần bấm nút: lấy mốc muộn hơn giữa lúc vào ca và checkpoint gần nhất.
+            $lastPressedAt = collect([
+                $shift?->start_time,
+                isset($lastPressByDriver[$driver->id]) ? Carbon::parse($lastPressByDriver[$driver->id]) : null,
+            ])->filter()->max();
+            $driver->last_pressed_at = $lastPressedAt;
+            $driver->wait_minutes = $lastPressedAt ? (int) max(0, $lastPressedAt->diffInMinutes(now())) : null;
+
             return $driver;
         });
 
@@ -2567,7 +2586,7 @@ class VehicleDispatchBoard extends Page implements HasTable
             })->values();
         }
 
-        if (in_array($this->dutySortBy, ['trip_count', 'km_loaded', 'km_empty', 'total_km'], true)) {
+        if (in_array($this->dutySortBy, self::DUTY_SORT_COLUMNS, true)) {
             $col = $this->dutySortBy;
             $desc = $this->dutySortDirection === 'desc';
 

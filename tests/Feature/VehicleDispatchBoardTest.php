@@ -2400,3 +2400,50 @@ test('rented sheet sorts rows ascending by planned_loading_at regardless of trip
 
     expect(array_column($bnRows, 'plateNumber'))->toBe(['29H-EARLY', '29H-MID', '29H-LATE']);
 });
+
+test('getDutyDriverRows computes driver wait time from last non-end button press and sorts by it', function () {
+    $this->travelTo(Carbon::parse('2026-10-23 14:00:00'));
+    Role::findOrCreate('driver');
+
+    $makeDriver = function (string $name): User {
+        $driver = User::factory()->create(['name' => $name, 'station' => OnDutyLocation::Nba, 'is_active' => true]);
+        $driver->assignRole('driver');
+        DriverShift::create([
+            'driver_id' => $driver->id,
+            'shift_type' => ShiftType::Full,
+            'start_time' => now()->subHours(3),
+            'end_time' => null,
+        ]);
+
+        return $driver;
+    };
+
+    $busyDriver = $makeDriver('Tài xế Vừa Bấm');
+    $idleDriver = $makeDriver('Tài xế Ngồi Chờ');
+
+    $trip = Trip::factory()->create([
+        'driver_id' => $busyDriver->id,
+        'status' => TripStatus::Completed,
+        'started_at' => now()->subHour(),
+        'completed_at' => now()->subMinutes(5),
+    ]);
+    foreach ([[CheckpointType::Started, 60], [CheckpointType::Completed, 30], [CheckpointType::End, 5]] as [$type, $minutesAgo]) {
+        TripCheckpoint::create([
+            'trip_id' => $trip->id,
+            'driver_id' => $busyDriver->id,
+            'checkpoint_type' => $type,
+            'occurred_at' => now()->subMinutes($minutesAgo),
+        ]);
+    }
+
+    $page = new VehicleDispatchBoard;
+    $rows = $page->getDutyDriverRows()->keyBy('id');
+
+    // "Kết thúc xe" không tính; lái chưa bấm gì thì tính từ lúc vào ca.
+    expect($rows->get($busyDriver->id)->wait_minutes)->toBe(30)
+        ->and($rows->get($idleDriver->id)->wait_minutes)->toBe(180);
+
+    $page->sortDutyTable('wait_minutes');
+
+    expect($page->getDutyDriverRows()->pluck('id')->all())->toBe([$idleDriver->id, $busyDriver->id]);
+});

@@ -7,6 +7,7 @@ use App\Filament\Widgets\DispatchActionRequiredWidget;
 use App\Filament\Widgets\ExternalRevenueChartWidget;
 use App\Filament\Widgets\FleetComplianceAlertWidget;
 use App\Filament\Widgets\HhhkVolumeTrendChartWidget;
+use App\Filament\Widgets\OperationsKpiTrendChartWidget;
 use App\Filament\Widgets\OperationsStatsWidget;
 use App\Filament\Widgets\OrderAreaChartWidget;
 use App\Filament\Widgets\OrderTypeChartWidget;
@@ -67,6 +68,7 @@ class Dashboard extends BaseDashboard
             ...self::CHART_WIDGETS,
             VehicleKmOverChartWidget::class,
             ...self::PERFORMANCE_TREND_WIDGETS,
+            OperationsKpiTrendChartWidget::class,
             TopCustomerBillingWidget::class,
         ];
     }
@@ -87,6 +89,7 @@ class Dashboard extends BaseDashboard
                 Grid::make(['default' => 1, 'md' => 2])
                     ->columnSpanFull()
                     ->schema($this->getWidgetsSchemaComponents(self::PERFORMANCE_TREND_WIDGETS)),
+                ...$this->getWidgetsSchemaComponents([OperationsKpiTrendChartWidget::class]),
                 ...$this->getWidgetsSchemaComponents([TopCustomerBillingWidget::class]),
             ]);
     }

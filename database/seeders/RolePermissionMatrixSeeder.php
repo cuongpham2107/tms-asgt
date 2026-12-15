@@ -262,6 +262,7 @@ class RolePermissionMatrixSeeder extends Seeder
                 'View:TripStatisticsTable',
                 'View:BillingOverviewStatsWidget',
                 'View:ExternalRevenueChartWidget',
+                'View:OperationsKpiTrendChartWidget',
                 'View:TopCustomerBillingWidget',
             ],
         );
