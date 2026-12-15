@@ -8612,8 +8612,8 @@
             "updated_at": "2026-11-04 23:30:50",
             "origin_zone_id": 4,
             "destination_zone_id": 34,
-            "pricing_method": "by_weight_range",
-            "range_prices": "[{\"from\":0,\"to\":2,\"label\":\"Dưới 2T\",\"price\":1006860},{\"from\":2,\"to\":3,\"label\":\"Từ 2T đến 3T\",\"price\":1229960},{\"from\":3,\"to\":4,\"label\":\"Từ 3T đến 4T\",\"price\":1789650}]"
+            "pricing_method": "by_vehicle",
+            "range_prices": null
         },
         {
             "id": 470,
@@ -8621,7 +8621,7 @@
             "cargo_type": "GCR",
             "rate_type": "Hàng lạnh",
             "vehicle_type": null,
-            "prices": "{\"1.25\":4443120,\"2.5\":6025140,\"3.5\":6989125,\"5\":7913840,\"8\":9720260,\"10\":10333620}",
+            "prices": "{\"1.25\":4443120,\"2.5\":6025140,\"3.5\":6989125,\"5\":7913840,\"7\":9419190,\"8\":9720260,\"10\":10333620}",
             "effective_from": null,
             "effective_to": null,
             "notes": "Import từ Excel (6.2 VFC code tìm giá lạnh!4)",
@@ -8629,8 +8629,8 @@
             "updated_at": "2026-11-04 23:30:50",
             "origin_zone_id": 4,
             "destination_zone_id": 73,
-            "pricing_method": "by_weight_range",
-            "range_prices": "[{\"from\":0,\"to\":2,\"label\":\"Dưới 2T\",\"price\":6025140},{\"from\":2,\"to\":3,\"label\":\"Từ 2T đến 3T\",\"price\":6989125},{\"from\":3,\"to\":4,\"label\":\"Từ 3T đến 4T\",\"price\":7913840},{\"from\":4,\"to\":7,\"label\":\"Từ 4T đến 7T\",\"price\":9720260},{\"from\":7,\"to\":10,\"label\":\"Từ 7T đến 10T\",\"price\":10333620}]"
+            "pricing_method": "by_vehicle",
+            "range_prices": null
         },
         {
             "id": 471,
@@ -8638,7 +8638,7 @@
             "cargo_type": "GCR",
             "rate_type": "Hàng lạnh",
             "vehicle_type": null,
-            "prices": "{\"1.25\":1940000,\"2.5\":2603480,\"3.5\":3147650,\"5\":3365900,\"8\":4671326,\"10\":5138458.6,\"15\":5206960}",
+            "prices": "{\"1.25\":1940000,\"2.5\":2603480,\"3.5\":3147650,\"5\":3365900,\"7\":4246660,\"8\":4671326,\"10\":5138458.6,\"15\":5206960}",
             "effective_from": null,
             "effective_to": null,
             "notes": "Import từ Excel (6.2 VFC code tìm giá lạnh!12)",
@@ -8646,8 +8646,8 @@
             "updated_at": "2026-11-04 23:30:50",
             "origin_zone_id": 4,
             "destination_zone_id": 125,
-            "pricing_method": "by_weight_range",
-            "range_prices": "[{\"from\":0,\"to\":2,\"label\":\"Dưới 2T\",\"price\":2603480},{\"from\":2,\"to\":3,\"label\":\"Từ 2T đến 3T\",\"price\":3147650},{\"from\":3,\"to\":4,\"label\":\"Từ 3T đến 4T\",\"price\":3365900},{\"from\":4,\"to\":7,\"label\":\"Từ 4T đến 7T\",\"price\":4671326},{\"from\":7,\"to\":10,\"label\":\"Từ 7T đến 10T\",\"price\":5138458.6},{\"from\":10,\"to\":15,\"label\":\"Từ 10T đến 15T\",\"price\":5206960}]"
+            "pricing_method": "by_vehicle",
+            "range_prices": null
         },
         {
             "id": 472,
@@ -8663,8 +8663,8 @@
             "updated_at": "2026-11-04 23:30:50",
             "origin_zone_id": 4,
             "destination_zone_id": 96,
-            "pricing_method": "by_weight_range",
-            "range_prices": "[{\"from\":0,\"to\":2,\"label\":\"Dưới 2T\",\"price\":2328000},{\"from\":2,\"to\":3,\"label\":\"Từ 2T đến 3T\",\"price\":2793600},{\"from\":3,\"to\":4,\"label\":\"Từ 3T đến 4T\",\"price\":3352320}]"
+            "pricing_method": "by_vehicle",
+            "range_prices": null
         },
         {
             "id": 473,
@@ -8672,7 +8672,7 @@
             "cargo_type": "GCR",
             "rate_type": "Hàng lạnh",
             "vehicle_type": null,
-            "prices": "{\"1.25\":970000,\"2.5\":1634450,\"3.5\":1843000,\"5\":2386200,\"8\":2871200,\"10\":3113700,\"15\":3249500}",
+            "prices": "{\"1.25\":970000,\"2.5\":1634450,\"3.5\":1843000,\"5\":2386200,\"7\":2750920,\"8\":2871200,\"10\":3113700,\"15\":3249500}",
             "effective_from": null,
             "effective_to": null,
             "notes": "Import từ Excel (6.2 VFC code tìm giá lạnh!7)",
@@ -8680,8 +8680,8 @@
             "updated_at": "2026-11-04 23:30:50",
             "origin_zone_id": 4,
             "destination_zone_id": 123,
-            "pricing_method": "by_weight_range",
-            "range_prices": "[{\"from\":0,\"to\":2,\"label\":\"Dưới 2T\",\"price\":1634450},{\"from\":2,\"to\":3,\"label\":\"Từ 2T đến 3T\",\"price\":1843000},{\"from\":3,\"to\":4,\"label\":\"Từ 3T đến 4T\",\"price\":2386200},{\"from\":4,\"to\":7,\"label\":\"Từ 4T đến 7T\",\"price\":2871200},{\"from\":7,\"to\":10,\"label\":\"Từ 7T đến 10T\",\"price\":3113700},{\"from\":10,\"to\":15,\"label\":\"Từ 10T đến 15T\",\"price\":3249500}]"
+            "pricing_method": "by_vehicle",
+            "range_prices": null
         },
         {
             "id": 474,
@@ -8689,7 +8689,7 @@
             "cargo_type": "GCR",
             "rate_type": "Hàng lạnh",
             "vehicle_type": null,
-            "prices": "{\"1.25\":1152360,\"2.5\":1841060,\"3.5\":2131866,\"5\":2624820,\"8\":3083630,\"10\":3307700,\"15\":3542440}",
+            "prices": "{\"1.25\":1152360,\"2.5\":1841060,\"3.5\":2131866,\"5\":2624820,\"7\":2966260,\"8\":3083630,\"10\":3307700,\"15\":3542440}",
             "effective_from": null,
             "effective_to": null,
             "notes": "Import từ Excel (6.2 VFC code tìm giá lạnh!8)",
@@ -8697,8 +8697,8 @@
             "updated_at": "2026-11-04 23:30:50",
             "origin_zone_id": 4,
             "destination_zone_id": 165,
-            "pricing_method": "by_weight_range",
-            "range_prices": "[{\"from\":0,\"to\":2,\"label\":\"Dưới 2T\",\"price\":1841060},{\"from\":2,\"to\":3,\"label\":\"Từ 2T đến 3T\",\"price\":2131866},{\"from\":3,\"to\":4,\"label\":\"Từ 3T đến 4T\",\"price\":2624820},{\"from\":4,\"to\":7,\"label\":\"Từ 4T đến 7T\",\"price\":3083630},{\"from\":7,\"to\":10,\"label\":\"Từ 7T đến 10T\",\"price\":3307700},{\"from\":10,\"to\":15,\"label\":\"Từ 10T đến 15T\",\"price\":3542440}]"
+            "pricing_method": "by_vehicle",
+            "range_prices": null
         },
         {
             "id": 475,
@@ -8714,8 +8714,8 @@
             "updated_at": "2026-11-04 23:30:50",
             "origin_zone_id": 4,
             "destination_zone_id": 77,
-            "pricing_method": "by_weight_range",
-            "range_prices": "[{\"from\":0,\"to\":2,\"label\":\"Dưới 2T\",\"price\":1324050},{\"from\":2,\"to\":3,\"label\":\"Từ 2T đến 3T\",\"price\":1550060},{\"from\":3,\"to\":4,\"label\":\"Từ 3T đến 4T\",\"price\":1995290},{\"from\":4,\"to\":7,\"label\":\"Từ 4T đến 7T\",\"price\":2640340},{\"from\":7,\"to\":10,\"label\":\"Từ 7T đến 10T\",\"price\":2904180},{\"from\":10,\"to\":15,\"label\":\"Từ 10T đến 15T\",\"price\":2859560}]"
+            "pricing_method": "by_vehicle",
+            "range_prices": null
         },
         {
             "id": 476,
@@ -8731,8 +8731,8 @@
             "updated_at": "2026-11-04 23:30:50",
             "origin_zone_id": 4,
             "destination_zone_id": 43,
-            "pricing_method": "by_weight_range",
-            "range_prices": "[{\"from\":0,\"to\":2,\"label\":\"Dưới 2T\",\"price\":3063260},{\"from\":2,\"to\":3,\"label\":\"Từ 2T đến 3T\",\"price\":3716070},{\"from\":3,\"to\":4,\"label\":\"Từ 3T đến 4T\",\"price\":4357240},{\"from\":4,\"to\":7,\"label\":\"Từ 4T đến 7T\",\"price\":5150700},{\"from\":7,\"to\":10,\"label\":\"Từ 7T đến 10T\",\"price\":5471770},{\"from\":10,\"to\":15,\"label\":\"Từ 10T đến 15T\",\"price\":6125550}]"
+            "pricing_method": "by_vehicle",
+            "range_prices": null
         },
         {
             "id": 477,
@@ -8740,7 +8740,7 @@
             "cargo_type": "GCR",
             "rate_type": "Hàng lạnh",
             "vehicle_type": null,
-            "prices": "{\"1.25\":1940000,\"2.5\":2603480,\"3.5\":3147650,\"5\":3365900,\"8\":4671326,\"10\":5138458.6,\"15\":5206960}",
+            "prices": "{\"1.25\":1940000,\"2.5\":2603480,\"3.5\":3147650,\"5\":3365900,\"7\":4246660,\"8\":4671326,\"10\":5138458.6,\"15\":5206960}",
             "effective_from": null,
             "effective_to": null,
             "notes": "Import từ Excel (6.2 VFC code tìm giá lạnh!13)",
@@ -8748,8 +8748,8 @@
             "updated_at": "2026-11-04 23:30:50",
             "origin_zone_id": 4,
             "destination_zone_id": 161,
-            "pricing_method": "by_weight_range",
-            "range_prices": "[{\"from\":0,\"to\":2,\"label\":\"Dưới 2T\",\"price\":2603480},{\"from\":2,\"to\":3,\"label\":\"Từ 2T đến 3T\",\"price\":3147650},{\"from\":3,\"to\":4,\"label\":\"Từ 3T đến 4T\",\"price\":3365900},{\"from\":4,\"to\":7,\"label\":\"Từ 4T đến 7T\",\"price\":4671326},{\"from\":7,\"to\":10,\"label\":\"Từ 7T đến 10T\",\"price\":5138458.6},{\"from\":10,\"to\":15,\"label\":\"Từ 10T đến 15T\",\"price\":5206960}]"
+            "pricing_method": "by_vehicle",
+            "range_prices": null
         },
         {
             "id": 478,
