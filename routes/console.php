@@ -29,13 +29,11 @@ Schedule::command('vehicles:record-km-cycle')
     ->name('record-vehicle-km-cycle')
     ->withoutOverlapping();
 
+// Mỗi 30 phút quét ca đang mở: ca đã quá mốc kết thúc và không còn đơn làm dở thì tự động thoát ca.
 Schedule::command('shifts:auto-end')
-    ->dailyAt('08:05')
-    ->name('auto-end-driver-shifts-morning');
-
-Schedule::command('shifts:auto-end')
-    ->dailyAt('20:05')
-    ->name('auto-end-driver-shifts-evening');
+    ->everyThirtyMinutes()
+    ->name('auto-end-driver-shifts')
+    ->withoutOverlapping();
 
 // Cuối ngày rà km nhập sai, báo Quản lý điều phối và Phó TP Vận Tải (mỗi lỗi một thông báo có nút "Sửa chuyến").
 // Tính sẵn Bảng thống kê chuyến cho các nút ngày; cache sống 3 phút nên luôn có sẵn khi bấm.
