@@ -162,6 +162,7 @@ class BillingStatementTemplates
                 ['fee:shift_storage,overnight_storage', 'Chi phí lưu ca', null],
                 ['fee:hauling', 'Chi phí kéo hàng', null],
                 ['fee:forklift', 'Chi phí xe nâng', null],
+                ['fee:loading_unloading', 'Chi phí bốc xếp', null],
                 ...self::totals('Tổng', 'Trị giá (VND)'),
                 ['note', 'Ghi chú', null],
             ]),
