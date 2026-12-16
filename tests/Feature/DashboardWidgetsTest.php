@@ -716,7 +716,7 @@ test('operations KPI chart computes the 5 per-trip and per-day indicators and ho
     expect($data['labels'])->toHaveCount(12)
         ->and($latest[0])->toBe(2.0)                                 // (150 + 90) / 2 chuyến có mốc giao xong = 2 giờ
         ->and($latest[1])->toBe(round(2 / 28, 2))                    // 2 chuyến thuê thường / 28 ngày
-        ->and($latest[2])->toBe(round(4_000 / 2 / 28 / 1_000, 8))    // 4.000 kg / 2 chuyến có sản lượng / 28 ngày / 1.000
+        ->and($latest[2])->toBe(2.0)                                 // 4.000 kg / 2 chuyến có sản lượng / 1.000 = 2 tấn
         ->and($latest[3])->toBe(round(2 / 28, 2))                    // 2 đơn hàng ngoài đã chạy / 28 ngày
         ->and($latest[4])->toBe(100.0);                              // 100 km / 1 chuyến hàng xe nhà
 
@@ -734,7 +734,7 @@ test('operations KPI chart computes the 5 per-trip and per-day indicators and ho
     Livewire::test(OperationsKpiTrendChartWidget::class)
         ->assertStatus(200)
         ->assertSee('2h 0p/chuyến HHHK')
-        ->assertSee('2.000 kg/chuyến HHHK có sản lượng', false)
+        ->assertSee('2,00 tấn/chuyến HHHK', false)
         ->assertSee('Khách A')
         ->assertDontSeeHtml('wire:poll')
         ->set('filters.customer_id', $customerA->id)
