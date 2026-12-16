@@ -5,11 +5,11 @@ namespace App\Filament\Widgets;
 use App\Enums\OrderStatus;
 use App\Enums\TripStatus;
 use App\Enums\VehicleOwnerType;
-use App\Enums\VehicleStatus;
 use App\Filament\Pages\VehicleDispatchBoard;
 use App\Filament\Resources\DriverShifts\DriverShiftResource;
 use App\Filament\Resources\Orders\OrderResource;
 use App\Filament\Resources\Trips\TripResource;
+use App\Filament\Traits\HasVehicleDispatchRows;
 use App\Models\DriverShift;
 use App\Models\Order;
 use App\Models\Trip;
@@ -23,7 +23,20 @@ use Filament\Widgets\StatsOverviewWidget\Stat;
 
 class OperationsStatsWidget extends BaseWidget
 {
+    use HasVehicleDispatchRows;
     use HasWidgetShield;
+
+    /** Nhãn trạng thái trên bảng điều phối được coi là xe sẵn sàng nhận lệnh. */
+    private const READY_LABELS = ['Sẵn sàng', 'Chờ chạy'];
+
+    /** Thuộc tính HasVehicleDispatchRows cần: lấy toàn bộ xe công ty, không lọc. */
+    protected ?string $searchQuery = null;
+
+    protected string $sortBy = 'plate_number';
+
+    protected string $sortDirection = 'asc';
+
+    protected string $activeOwnerType = 'company';
 
     protected ?string $heading = 'Chỉ số vận hành tổng quan';
 
@@ -41,17 +54,12 @@ class OperationsStatsWidget extends BaseWidget
     {
         [$shiftStart, $shiftEnd] = ShiftScheduleService::getShiftWindow();
 
-        // 1. Xe công ty sẵn sàng
-        $companyStats = Vehicle::where('is_active', true)
-            ->where('type', VehicleOwnerType::Company)
-            ->selectRaw(
-                'COUNT(*) as total_count, '
-                .'COALESCE(SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), 0) as on_count',
-                [VehicleStatus::On->value]
-            )
-            ->first();
-        $companyOn = (int) ($companyStats->on_count ?? 0);
-        $companyTotal = (int) ($companyStats->total_count ?? 0);
+        // 1. Xe công ty sẵn sàng: đếm theo đúng nhãn bảng điều phối, chỉ "Sẵn sàng" + "Chờ chạy" (bỏ xe đi BDSC, đảo lái, đang chạy...).
+        $companyVehicles = collect($this->getGroupedVehicles())->flatMap(fn (array $group) => $group['vehicles']);
+        $companyOn = $companyVehicles
+            ->filter(fn (Vehicle $vehicle): bool => in_array(VehicleDispatchBoard::getTripStatusLabel($vehicle), self::READY_LABELS, true))
+            ->count();
+        $companyTotal = $companyVehicles->count();
         $availPercent = $companyTotal > 0 ? round(($companyOn / $companyTotal) * 100) : 0;
 
         // 2. Xe thuê làm việc (trong khung ca 08:00 -> 08:00)
@@ -125,7 +133,7 @@ class OperationsStatsWidget extends BaseWidget
 
         return [
             Stat::make('Xe công ty sẵn sàng', "{$companyOn} / {$companyTotal}")
-                ->description("{$availPercent}% đội xe ON sẵn sàng")
+                ->description("{$availPercent}% đội xe sẵn sàng + chờ chạy")
                 ->descriptionIcon('heroicon-m-check-badge')
                 ->color('info')
                 ->url($dispatchUrl),

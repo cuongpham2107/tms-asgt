@@ -68,6 +68,19 @@ test('operations stats widget renders successfully with company and rented vehic
         'status' => VehicleStatus::Off,
         'is_active' => true,
     ]);
+    // Xe ON nhưng đang đi BDSC: không tính là sẵn sàng.
+    $bdscVehicle = Vehicle::factory()->create([
+        'type' => VehicleOwnerType::Company,
+        'status' => VehicleStatus::On,
+        'is_active' => true,
+    ]);
+    Trip::factory()->create([
+        'vehicle_id' => $bdscVehicle->id,
+        'driver_id' => User::factory()->create()->id,
+        'is_bdsc' => true,
+        'status' => TripStatus::Started,
+        'started_at' => now(),
+    ]);
 
     $driver = User::factory()->create();
     $driver->assignRole('driver');
@@ -87,7 +100,7 @@ test('operations stats widget renders successfully with company and rented vehic
     Livewire::test(OperationsStatsWidget::class)
         ->assertStatus(200)
         ->assertSee('Xe công ty sẵn sàng')
-        ->assertSee('1 / 2')
+        ->assertSee('1 / 3')
         ->assertSee('Xe thuê làm việc')
         ->assertHasNoErrors();
 });
@@ -703,9 +716,9 @@ test('operations KPI chart computes the 5 per-trip and per-day indicators and ho
     expect($data['labels'])->toHaveCount(12)
         ->and($latest[0])->toBe(2.0)                                 // (150 + 90) / 2 chuyến có mốc giao xong = 2 giờ
         ->and($latest[1])->toBe(round(2 / 28, 2))                    // 2 chuyến thuê thường / 28 ngày
-        ->and($latest[2])->toBe(round(4_000 / 2 / 28 / 1e6, 8))      // 4.000 kg / 2 chuyến có sản lượng / 28 ngày / 10^6
+        ->and($latest[2])->toBe(round(4_000 / 2 / 28 / 1_000, 8))    // 4.000 kg / 2 chuyến có sản lượng / 28 ngày / 1.000
         ->and($latest[3])->toBe(round(2 / 28, 2))                    // 2 đơn hàng ngoài đã chạy / 28 ngày
-        ->and($latest[4])->toBe(10.0);                               // 100 km / 1 chuyến hàng xe nhà / 10
+        ->and($latest[4])->toBe(100.0);                              // 100 km / 1 chuyến hàng xe nhà
 
     $widget->filters = ['period' => 'month', 'customer_id' => $customerA->id];
     $filtered = (fn (): array => $this->getData())->call($widget);

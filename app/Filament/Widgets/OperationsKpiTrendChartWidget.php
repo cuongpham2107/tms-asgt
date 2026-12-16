@@ -30,7 +30,7 @@ use Illuminate\Support\HtmlString;
 
 /**
  * Biểu đồ 5 đường so sánh 5 chỉ số vận hành theo tuần / tháng / quý / năm (mốc ca 8h–8h+),
- * lọc được theo khách hàng, loại đơn, điểm đi, điểm đến. Các hệ số ÷1.000.000 và ÷10 theo yêu cầu.
+ * lọc được theo khách hàng, loại đơn, điểm đi, điểm đến. Chỉ số ③ chia 1.000 theo yêu cầu.
  * Mọi chỉ số xét chuyến theo mốc checkpoint "Bắt đầu chuyến"; chuyến chưa có mốc này không được tính.
  */
 class OperationsKpiTrendChartWidget extends ChartWidget
@@ -47,9 +47,7 @@ class OperationsKpiTrendChartWidget extends ChartWidget
     /** Truy vấn tới 3 năm dữ liệu nên không tự tải lại mỗi 5 giây như widget mặc định. */
     protected ?string $pollingInterval = null;
 
-    private const KG_DIVISOR = 1_000_000;
-
-    private const KM_DIVISOR = 10;
+    private const KG_DIVISOR = 1_000;
 
     /** Số kỳ hiển thị và đơn vị Carbon cho mỗi chế độ báo cáo. */
     private const PERIODS = [
@@ -107,14 +105,14 @@ class OperationsKpiTrendChartWidget extends ChartWidget
             '② '.number_format($rentTrips, 1, ',', '.').' chuyến thuê/ngày',
             '③ '.rtrim(rtrim(number_format($output, 8, ',', '.'), '0'), ',').' ('.number_format($this->latestKgPerTrip, 0, ',', '.').' kg/chuyến HHHK có sản lượng)',
             '④ '.number_format($externalOrders, 1, ',', '.').' đơn hàng ngoài/ngày',
-            '⑤ '.number_format($km * self::KM_DIVISOR, 1, ',', '.').' km/chuyến xe nhà',
+            '⑤ '.number_format($km, 1, ',', '.').' km/chuyến xe nhà',
         ];
 
         return new HtmlString(
             '<div class="text-xs text-gray-600 dark:text-gray-300">Kỳ hiện tại: '.e(implode(' · ', $bits)).'</div>'
             .'<div class="mt-0.5 text-[11px] text-gray-400 dark:text-gray-500">'
             .'Xét theo mốc Bắt đầu chuyến · ① Bắt đầu chuyến → giao xong điểm cuối (giờ) · ② Xe thuê thường + ANHK, không tính xe đặc biệt · '
-            .'③ Kg HHHK ÷ chuyến HHHK có sản lượng ÷ ngày ÷ 1.000.000 · ⑤ Km cả chuyến xe nhà ÷ chuyến hàng xe nhà ÷ 10 · '
+            .'③ Kg HHHK ÷ chuyến HHHK có sản lượng ÷ ngày ÷ 1.000 · ⑤ Km cả chuyến xe nhà ÷ chuyến hàng xe nhà · '
             .'Không tính chuyến chạy rỗng, đi BDSC, huỷ, chưa chạy</div>'
         );
     }
@@ -174,10 +172,10 @@ class OperationsKpiTrendChartWidget extends ChartWidget
             // TG khai thác: hệ số 1/60 để đổi phút sang giờ.
             $series[0][] = $ratio($sums['hhhk_minutes'][$i], $sums['hhhk_timed_trips'][$i], 60.0);
             $series[1][] = $ratio($sums['rent_trips'][$i], $days);
-            // Theo đúng công thức yêu cầu: kg ÷ chuyến có sản lượng ÷ ngày ÷ 10^6, nên giá trị rất nhỏ, giữ 8 chữ số thập phân.
+            // Theo đúng công thức yêu cầu: kg ÷ chuyến có sản lượng ÷ ngày ÷ 1.000, nên giá trị nhỏ, giữ 8 chữ số thập phân.
             $series[2][] = $ratio($sums['hhhk_kg'][$i], $sums['hhhk_weighed_trips'][$i], $days * self::KG_DIVISOR, 8);
             $series[3][] = $ratio($sums['external_orders'][$i], $days);
-            $series[4][] = $ratio($sums['company_km'][$i], $sums['company_trips'][$i], self::KM_DIVISOR);
+            $series[4][] = $ratio($sums['company_km'][$i], $sums['company_trips'][$i]);
         }
 
         $this->latestValues = array_map(static fn (array $s): float => (float) end($s), $series);
@@ -187,9 +185,9 @@ class OperationsKpiTrendChartWidget extends ChartWidget
             'datasets' => [
                 $this->buildTrendLineDataset('① TG bình quân/chuyến HHHK (giờ)', $series[0], '#6366f1', 'rgba(99, 102, 241, 0.06)', false),
                 $this->buildTrendLineDataset('② Chuyến xe thuê/ngày', $series[1], '#f97316', 'rgba(249, 115, 22, 0.06)', false),
-                $this->buildTrendLineDataset('③ Kg HHHK/chuyến/ngày ÷10^6', $series[2], '#0284c7', 'rgba(2, 132, 199, 0.06)', false),
+                $this->buildTrendLineDataset('③ Kg HHHK/chuyến/ngày ÷1000', $series[2], '#0284c7', 'rgba(2, 132, 199, 0.06)', false),
                 $this->buildTrendLineDataset('④ Đơn hàng ngoài/ngày', $series[3], '#10b981', 'rgba(16, 185, 129, 0.06)', false),
-                $this->buildTrendLineDataset('⑤ Km xe nhà/chuyến ÷10', $series[4], '#e11d48', 'rgba(225, 29, 72, 0.06)', false),
+                $this->buildTrendLineDataset('⑤ Km xe nhà/chuyến', $series[4], '#e11d48', 'rgba(225, 29, 72, 0.06)', false),
             ],
             'labels' => array_column($buckets, 'label'),
         ];
