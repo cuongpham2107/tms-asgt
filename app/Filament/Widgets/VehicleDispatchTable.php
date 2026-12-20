@@ -32,9 +32,8 @@ class VehicleDispatchTable extends Widget
 
     /** @var array<int, string> */
     private const COLUMNS = [
-        'Địa điểm', 'HT', 'BSX', 'Trạng thái', 'Điểm đi', 'Điểm đến',
-        'Xe chờ', 'Khách hàng', 'Phân loại', 'Loại đơn', 'Vị trí thực tế trên GPS', 'Tốc độ', 'Status', 'Chuyến', 'Đơn chờ', 'KM over',
-        'Tên lái xe', 'Trực', 'Ca',
+        'Địa điểm', 'HT', 'BSX', 'Lái xe', 'Trực', 'Trạng thái', 'Xe chờ', 'Điểm đi', 'Điểm đến',
+        'Khách hàng', 'Loại đơn', 'Vị trí GPS', 'Tốc độ', 'Status', 'Chuyến', 'Đơn chờ', 'Phân loại', 'KM over',
     ];
 
     /**

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type {
     JsonValue,
@@ -321,7 +321,7 @@ const compareRowsByColumn = (
             return compareNumbers(a.xeChoMinutes, b.xeChoMinutes, direction);
         case "Khách hàng":
             return compareStrings(a.customer, b.customer, direction);
-        case "Vị trí thực tế trên GPS":
+        case "Vị trí GPS":
             return compareStrings(a.gps, b.gps, direction);
         case "Tốc độ":
             return compareNumbers(a.speedValue, b.speedValue, direction);
@@ -333,11 +333,10 @@ const compareRowsByColumn = (
             return compareNumbers(a.waitingOrders, b.waitingOrders, direction);
         case "KM over":
             return compareNumbers(a.kmOverValue, b.kmOverValue, direction);
+        case "Lái xe":
         case "Tên lái xe":
             return compareStrings(a.driverName, b.driverName, direction);
         case "Trực":
-            return compareStrings(a.station, b.station, direction);
-        case "Ca":
             return compareStrings(a.shift, b.shift, direction);
         default:
             return 0;
@@ -442,6 +441,7 @@ interface DispatchRowProps {
     isCollapsed: boolean;
     isExpanded: boolean;
     colCount: number;
+    columns: readonly string[];
     shiftDate: string;
     groupCode: string;
     groupTitle: string;
@@ -545,6 +545,7 @@ const DispatchRow = memo(function DispatchRow({
     isCollapsed,
     isExpanded,
     colCount,
+    columns,
     shiftDate,
     groupCode,
     groupTitle,
@@ -563,11 +564,9 @@ const DispatchRow = memo(function DispatchRow({
     const shiftTrips = row.shiftTrips ?? [];
     const showGroupEndOnParent = isLastInGroup && !isExpanded;
 
-    return (
-        <>
-            <tr
-                className={`dispatch-row group/row cursor-default ${showGroupEndOnParent ? "dispatch-group-end" : ""} ${isEvenRow ? "bg-white dark:bg-gray-900" : "bg-gray-50/40 dark:bg-white/[0.015]"}`}
-            >
+    const parentCells: Record<string, ReactNode> = {
+        "Địa điểm": (
+            <>
             {isFirstInGroup ? (
                 <td
                     className={`${cellClass} bg-gray-50/80 dark:bg-white/5 px-2 text-left font-bold text-gray-900 dark:text-gray-100 select-none`}
@@ -595,7 +594,10 @@ const DispatchRow = memo(function DispatchRow({
             ) : (
                 <td className={`${cellClass} px-2`} />
             )}
-
+            </>
+        ),
+        "HT": (
+            <>
             <td className={`${cellClass} px-1 text-center`}>
                 {row.tripId ? (
                     <button
@@ -637,9 +639,12 @@ const DispatchRow = memo(function DispatchRow({
                     <span className="text-gray-400">—</span>
                 )}
             </td>
-
+            </>
+        ),
+        "BSX": (
+            <>
             <td
-                className={`${cellClass} px-2 font-medium text-gray-900 dark:text-gray-100`}
+                className={`sticky left-0 z-10 bg-white dark:bg-gray-900 ${cellClass} px-2 font-medium text-gray-900 dark:text-gray-100`}
             >
                 <button
                     type="button"
@@ -657,7 +662,10 @@ const DispatchRow = memo(function DispatchRow({
                     <span dangerouslySetInnerHTML={{ __html: row.bsx }} />
                 </button>
             </td>
-
+            </>
+        ),
+        "Trạng thái": (
+            <>
             <td
                 className={`status-cell ${cellClass} px-2 text-center text-[11px] select-none ${row.statusClass} ${row.statusAction ? (isActionLoading ? "cursor-wait opacity-75" : "cursor-pointer hover:opacity-85") : ""}`}
                 title={
@@ -695,7 +703,10 @@ const DispatchRow = memo(function DispatchRow({
                     row.statusLabel
                 )}
             </td>
-
+            </>
+        ),
+        "Điểm đi": (
+            <>
             <td
                 className={`${cellClass} px-1.5 text-center font-medium text-gray-800 dark:text-gray-200`}
             >
@@ -706,14 +717,20 @@ const DispatchRow = memo(function DispatchRow({
                     {row.pickup}
                 </span>
             </td>
+            </>
+        ),
+        "Điểm đến": (
+            <>
             <td
                 className={`${cellClass} px-2 font-medium text-gray-800 dark:text-gray-200`}
                 title={row.destinationTitle ?? undefined}
             >
                 {row.destination}
             </td>
-
-            {isRent && (
+            </>
+        ),
+        "Thời gian dự kiến đóng": (
+            <>
                 <td
                     className={`${cellClass} px-2 text-center font-mono text-[11px] font-medium text-gray-800 dark:text-gray-200`}
                     title={row.plannedLoadingAtTitle ?? undefined}
@@ -724,9 +741,10 @@ const DispatchRow = memo(function DispatchRow({
                         row.plannedLoadingAt
                     )}
                 </td>
-            )}
-
-            {isRent && (
+            </>
+        ),
+        "Ghi chú": (
+            <>
                 <td className={`${cellClass} px-1`}>
                     <NoteCell
                         tripId={row.tripId}
@@ -734,15 +752,20 @@ const DispatchRow = memo(function DispatchRow({
                         onSave={onSaveNote}
                     />
                 </td>
-            )}
-
+            </>
+        ),
+        "Xe chờ": (
+            <>
             <td
                 className={`${cellClass} px-1.5 text-center font-medium`}
                 title={row.xeChoTooltip}
             >
                 <span className={xeChoTones[row.xeChoTone]}>{row.xeCho}</span>
             </td>
-
+            </>
+        ),
+        "Khách hàng": (
+            <>
             <td
                 className={`${cellClass} px-2 text-center font-semibold text-gray-800 dark:text-gray-200`}
                 title={row.customerTitle ?? undefined}
@@ -753,14 +776,20 @@ const DispatchRow = memo(function DispatchRow({
                     row.customer
                 )}
             </td>
-
+            </>
+        ),
+        "Phân loại": (
+            <>
             <td className={`${cellClass} px-2 text-center`}>
                 {badge(
                     row.ownerCategory,
                     row.ownerCategory.startsWith("Thuê+") ? "warning" : "info",
                 )}
             </td>
-
+            </>
+        ),
+        "Loại đơn": (
+            <>
             <td className={`${cellClass} px-1 text-center`}>
                 {row.orderType ? (
                     badge(row.orderType, row.orderTypeColor)
@@ -768,21 +797,26 @@ const DispatchRow = memo(function DispatchRow({
                     <span className="text-gray-400">—</span>
                 )}
             </td>
-
-            {!isRent && (
-                <>
+            </>
+        ),
+        "Vị trí GPS": (
+            <>
                     <td
                         className={`${cellClass} px-2 text-gray-700 dark:text-gray-300`}
                     >
                         <span
-                            className="cursor-pointer font-medium text-primary-600 hover:text-primary-500 hover:underline dark:text-primary-400"
-                            title="Bấm để xem trên bản đồ"
+                            className="inline-block max-w-40 cursor-pointer truncate align-middle font-medium text-primary-600 hover:text-primary-500 hover:underline dark:text-primary-400"
+                            title={`${row.gps} — bấm để xem trên bản đồ`}
                             onClick={() => onOpenGps(row.id)}
                         >
                             {row.gps}
                         </span>
                     </td>
 
+            </>
+        ),
+        "Tốc độ": (
+            <>
                     <td
                         className={`${cellClass} px-1 text-center font-bold text-gray-900 dark:text-white`}
                     >
@@ -793,17 +827,20 @@ const DispatchRow = memo(function DispatchRow({
                         </span>
                     </td>
 
+            </>
+        ),
+        "Status": (
+            <>
                     <td
                         className={`status-cell ${cellClass} px-2 text-center text-[11px] select-none ${row.movementClass}`}
                         title={row.movementTooltip ?? undefined}
                     >
                         {row.movement}
                     </td>
-                </>
-            )}
-
-            {!isRent && (
-                <>
+            </>
+        ),
+        "Chuyến": (
+            <>
             <td
                 className={`${cellClass} px-1 text-center font-bold text-gray-800 dark:text-gray-200`}
             >
@@ -816,6 +853,10 @@ const DispatchRow = memo(function DispatchRow({
                 </span>
             </td>
 
+            </>
+        ),
+        "Đơn chờ": (
+            <>
             <td className={`${cellClass} px-1 text-center font-bold`}>
                 <span
                     title="Bấm để mở rộng danh sách chuyến và đơn chờ"
@@ -825,10 +866,10 @@ const DispatchRow = memo(function DispatchRow({
                     {row.waitingOrders}
                 </span>
             </td>
-                </>
-            )}
-
-            {!isRent && (
+            </>
+        ),
+        "KM over": (
+            <>
                 <td
                     className={`${cellClass} px-1.5 text-center font-mono text-[11px] ${row.kmOverClass}`}
                     title={row.kmOverTooltip}
@@ -844,38 +885,46 @@ const DispatchRow = memo(function DispatchRow({
                 >
                     <span>{row.kmOver}</span>
                 </td>
-            )}
-
+            </>
+        ),
+        "Lái xe": (
+            <>
             <td
                 className={`${isRent ? "py-1.5 align-middle whitespace-nowrap" : cellClass} px-2 font-medium text-gray-800 dark:text-gray-200`}
             >
-                {row.driverName}
-            </td>
-
-            {!isRent && (
-                <>
-                    <td
-                        className={`${cellClass} px-1 text-center font-bold text-[11px]`}
-                    >
-                        {row.station &&
+                <span className="inline-flex items-center gap-1.5">
+                    <span>{row.driverName}</span>
+                    {!isRent &&
+                        row.station &&
                         row.station !== "—" &&
-                        row.station !== "OTHER" ? (
-                            badge(
-                                row.station,
-                                stationTones[row.station] ?? "gray",
-                            )
-                        ) : (
-                            <span className="text-gray-400">—</span>
-                        )}
-                    </td>
-
+                        row.station !== "OTHER" &&
+                        badge(row.station, stationTones[row.station] ?? "gray")}
+                </span>
+            </td>
+            </>
+        ),
+        "Trực": (
+            <>
                     <td
-                        className={`px-1 py-1.5 text-center font-medium text-[11px] text-gray-700 dark:text-gray-300`}
+                        className={`${cellClass} px-1 text-center font-medium text-[11px] text-gray-700 dark:text-gray-300`}
                     >
                         <span className="font-bold">{row.shift}</span>
                     </td>
-                </>
-            )}
+            </>
+        ),
+    };
+
+    const cellFor = (label: string): ReactNode =>
+        parentCells[label] ?? (label === "Tên lái xe" ? parentCells["Lái xe"] : null);
+
+    return (
+        <>
+            <tr
+                className={`dispatch-row group/row cursor-default ${showGroupEndOnParent ? "dispatch-group-end" : ""} ${isEvenRow ? "bg-white dark:bg-gray-900" : "bg-gray-50/40 dark:bg-white/[0.015]"}`}
+            >
+            {columns.map((label) => (
+                <Fragment key={label}>{cellFor(label)}</Fragment>
+            ))}
         </tr>
 
         {isExpanded &&
@@ -917,19 +966,14 @@ const DispatchRow = memo(function DispatchRow({
                         loadingTripAction?.type === "timeline";
                     const isTripBusy = isEditingTrip || isOpeningTimeline;
 
-                    return (
-                        <tr
-                            key={`${groupCode}-${row.rowKey}-trip-${trip.id}`}
-                            className={`dispatch-row dispatch-child-row ${isTripBusy ? "cursor-wait opacity-75" : "cursor-pointer"} bg-sky-100/60 text-[11px] dark:bg-sky-950/40 ${isLastChild ? "dispatch-group-end" : ""}`}
-                            title={
-                                isEditingTrip
-                                    ? "Đang mở sửa chuyến..."
-                                    : `Bấm để sửa chuyến — ${trip.tripCode}`
-                            }
-                            onClick={() => onEditTrip(trip.id)}
-                        >
+                    const tripCells: Record<string, ReactNode> = {
+                        "Địa điểm": (
+                            <>
                             <td className={`${cellClass} px-2 shadow-[inset_3px_0_0_rgb(14,165,233)]`} />
-
+                            </>
+                        ),
+                        "HT": (
+                            <>
                             <td className={`${cellClass} px-1 text-center`}>
                                 <button
                                     type="button"
@@ -966,9 +1010,12 @@ const DispatchRow = memo(function DispatchRow({
                                     )}
                                 </button>
                             </td>
-
+                            </>
+                        ),
+                        "BSX": (
+                            <>
                             <td
-                                className={`${cellClass} px-2 text-gray-800 dark:text-gray-200`}
+                                className={`sticky left-0 z-10 bg-sky-100 dark:bg-sky-950 ${cellClass} px-2 text-gray-800 dark:text-gray-200`}
                             >
                                 <span className="inline-flex items-center gap-1.5 pl-2">
                                     <span className="font-mono text-gray-400">
@@ -994,7 +1041,10 @@ const DispatchRow = memo(function DispatchRow({
                                     )}
                                 </span>
                             </td>
-
+                            </>
+                        ),
+                        "Trạng thái": (
+                            <>
                             <td className={`${cellClass} px-2 text-center`}>
                                 <span
                                     className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ring-1 ring-inset ring-black/5 dark:ring-white/10 ${badgeTones[trip.statusColor] ?? badgeTones.gray}`}
@@ -1005,27 +1055,37 @@ const DispatchRow = memo(function DispatchRow({
                                     <span>{trip.statusLabel}</span>
                                 </span>
                             </td>
-
+                            </>
+                        ),
+                        "Điểm đi": (
+                            <>
                             <td
                                 className={`${cellClass} px-1.5 text-center font-medium text-gray-700 dark:text-gray-300`}
                             >
                                 {trip.pickup ?? "—"}
                             </td>
-
+                            </>
+                        ),
+                        "Điểm đến": (
+                            <>
                             <td
                                 className={`${cellClass} px-2 font-medium text-gray-700 dark:text-gray-300`}
                             >
                                 {trip.destination ?? "—"}
                             </td>
-
-                            {isRent && (
+                            </>
+                        ),
+                        "Thời gian dự kiến đóng": (
+                            <>
                                 <td
                                     className={`${cellClass} px-2 text-center font-mono text-[11px] text-gray-700 dark:text-gray-300`}
                                 >
                                     {trip.plannedLoadingAt}
                                 </td>
-                            )}
-
+                            </>
+                        ),
+                        "Xe chờ": (
+                            <>
                             <td
                                 className={`${cellClass} px-1.5 text-center font-mono text-[11px] text-gray-700 dark:text-gray-300`}
                                 title={
@@ -1036,19 +1096,28 @@ const DispatchRow = memo(function DispatchRow({
                             >
                                 {orderSummary || (trip.isEmptyRun ? "Chạy rỗng" : "—")}
                             </td>
-
+                            </>
+                        ),
+                        "Khách hàng": (
+                            <>
                             <td
                                 className={`${cellClass} px-2 text-center font-medium text-gray-700 dark:text-gray-300`}
                             >
                                 {customerSummary || "—"}
                             </td>
-
+                            </>
+                        ),
+                        "Phân loại": (
+                            <>
                             <td
                                 className={`${cellClass} px-2 text-center font-mono text-[11px] text-gray-600 dark:text-gray-300`}
                             >
                                 {timeSummary}
                             </td>
-
+                            </>
+                        ),
+                        "Loại đơn": (
+                            <>
                             <td className={`${cellClass} px-1 text-center`}>
                                 {trip.orderType ? (
                                     badge(trip.orderType, trip.orderTypeColor)
@@ -1056,47 +1125,64 @@ const DispatchRow = memo(function DispatchRow({
                                     <span className="text-gray-400">—</span>
                                 )}
                             </td>
-
-                            {!isRent && (
-                                <>
+                            </>
+                        ),
+                        "Vị trí GPS": (
+                            <>
                                     <td
                                         className={`${cellClass} px-2 text-left font-mono text-[11px] text-gray-600 dark:text-gray-300`}
                                     >
                                         {trip.startKm ? `KM đầu: ${trip.startKm}` : "—"}
                                     </td>
+                            </>
+                        ),
+                        "Tốc độ": (
+                            <>
                                     <td
                                         className={`${cellClass} px-1 text-center font-mono text-[11px] text-gray-600 dark:text-gray-300`}
                                     >
                                         {trip.endKm ? `KM cuối: ${trip.endKm}` : "—"}
                                     </td>
+                            </>
+                        ),
+                        "Status": (
+                            <>
                                     <td
                                         className={`${cellClass} px-2 text-center text-gray-400`}
                                     >
                                         —
                                     </td>
-                                </>
-                            )}
-
+                            </>
+                        ),
+                        "Chuyến": (
+                            <>
                             <td
                                 className={`${cellClass} px-1 text-center text-gray-700 dark:text-gray-300`}
                             >
                                 {trip.ordersCount} đơn
                             </td>
-
+                            </>
+                        ),
+                        "Đơn chờ": (
+                            <>
                             <td
                                 className={`${cellClass} px-1 text-center font-mono text-[11px] text-gray-600 dark:text-gray-300`}
                             >
                                 {isRent ? (trip.totalKm ?? "—") : "—"}
                             </td>
-
-                            {!isRent && (
+                            </>
+                        ),
+                        "KM over": (
+                            <>
                                 <td
                                     className={`${cellClass} px-1.5 text-center font-mono text-[11px] text-gray-700 dark:text-gray-300`}
                                 >
                                     {trip.totalKm ?? "—"}
                                 </td>
-                            )}
-
+                            </>
+                        ),
+                        "Lái xe": (
+                            <>
                             <td
                                 className={`${isRent ? "py-1.5 align-middle whitespace-nowrap" : cellClass} px-2 text-gray-700 dark:text-gray-300`}
                             >
@@ -1125,11 +1211,13 @@ const DispatchRow = memo(function DispatchRow({
                                     )}
                                 </span>
                             </td>
-
-                            {!isRent && (
+                            </>
+                        ),
+                    
+                        "Trực": (
+                            <>
                                 <td
-                                    colSpan={2}
-                                    className="px-2 py-1.5 text-center align-middle whitespace-nowrap"
+                                                                        className="px-2 py-1.5 text-center align-middle whitespace-nowrap"
                                 >
                                     <button
                                         type="button"
@@ -1151,7 +1239,27 @@ const DispatchRow = memo(function DispatchRow({
                                         )}
                                     </button>
                                 </td>
-                            )}
+                            </>
+                        ),
+                    };
+
+                    const tripCellFor = (label: string): ReactNode =>
+                        tripCells[label] ?? (label === "Tên lái xe" ? tripCells["Lái xe"] : null);
+
+                    return (
+                        <tr
+                            key={`${groupCode}-${row.rowKey}-trip-${trip.id}`}
+                            className={`dispatch-row dispatch-child-row ${isTripBusy ? "cursor-wait opacity-75" : "cursor-pointer"} bg-sky-100/60 text-[11px] dark:bg-sky-950/40 ${isLastChild ? "dispatch-group-end" : ""}`}
+                            title={
+                                isEditingTrip
+                                    ? "Đang mở sửa chuyến..."
+                                    : `Bấm để sửa chuyến — ${trip.tripCode}`
+                            }
+                            onClick={() => onEditTrip(trip.id)}
+                        >
+                            {columns.map((label) => (
+                                <Fragment key={label}>{tripCellFor(label)}</Fragment>
+                            ))}
                         </tr>
                     );
                 })
@@ -1349,7 +1457,7 @@ function DispatchTable({
     );
 
     const isRent = configuration.ownerType === "rent";
-    const colCount = configuration.columns.length || (isRent ? 14 : 19);
+    const colCount = configuration.columns.length || (isRent ? 13 : 18);
 
     const filterOptions = useMemo(() => {
         const orderTypes = new Set<string>();
@@ -1741,7 +1849,7 @@ function DispatchTable({
                                 return (
                                     <th
                                         key={label}
-                                        className={`group/th ${headerClass} cursor-pointer hover:bg-white/10 select-none transition`}
+                                        className={`group/th ${headerClass} ${label === "BSX" ? "sticky left-0 z-30" : ""} cursor-pointer hover:bg-white/10 select-none transition`}
                                         title={`Bấm để sắp xếp theo ${label} (tăng → giảm → mặc định)`}
                                         onClick={() => toggleColumnSort(label)}
                                     >
@@ -1800,6 +1908,7 @@ function DispatchTable({
                                             !isCollapsed
                                         }
                                         colCount={colCount}
+                                        columns={configuration.columns}
                                         shiftDate={configuration.shiftDate ?? ""}
                                         groupCode={group.code}
                                         groupTitle={group.title}

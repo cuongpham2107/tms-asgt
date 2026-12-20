@@ -2478,3 +2478,10 @@ test('driver who moved to another vehicle only shows on the latest vehicle and t
         ->and(VehicleDispatchBoard::getTripStatusLabel($rows['20C-OLD-01']))->toBe('Chờ chạy')
         ->and(VehicleDispatchBoard::getDriverName($rows['20H-NEW-01']))->toBe('Lê Văn Hưng');
 });
+
+test('vehicle dispatch board puts driver columns after plate and merges driver name with duty station', function () {
+    expect(dispatchWidgetConfiguration()['columns'])->toBe([
+        'Địa điểm', 'HT', 'BSX', 'Lái xe', 'Trực', 'Trạng thái', 'Xe chờ', 'Điểm đi', 'Điểm đến',
+        'Khách hàng', 'Loại đơn', 'Vị trí GPS', 'Tốc độ', 'Status', 'Chuyến', 'Đơn chờ', 'Phân loại', 'KM over',
+    ]);
+});
