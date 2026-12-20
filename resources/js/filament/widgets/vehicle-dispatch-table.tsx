@@ -893,12 +893,21 @@ const DispatchRow = memo(function DispatchRow({
                 className={`${isRent ? "py-1.5 align-middle whitespace-nowrap" : cellClass} px-2 font-medium text-gray-800 dark:text-gray-200`}
             >
                 <span className="inline-flex items-center gap-1.5">
+                    {/* Badge trực đứng trước, rộng cố định để thẳng cột dù tên dài ngắn khác nhau */}
+                    {!isRent && (
+                        <span className="inline-flex w-8 shrink-0 justify-center">
+                            {row.station &&
+                                row.station !== "—" &&
+                                row.station !== "OTHER" && (
+                                    <span
+                                        className={`inline-flex w-full justify-center rounded-md py-0.5 text-[10px] font-semibold ring-1 ring-inset ring-black/5 dark:ring-white/10 ${badgeTones[stationTones[row.station] ?? "gray"] ?? badgeTones.gray}`}
+                                    >
+                                        {row.station}
+                                    </span>
+                                )}
+                        </span>
+                    )}
                     <span>{row.driverName}</span>
-                    {!isRent &&
-                        row.station &&
-                        row.station !== "—" &&
-                        row.station !== "OTHER" &&
-                        badge(row.station, stationTones[row.station] ?? "gray")}
                 </span>
             </td>
             </>
