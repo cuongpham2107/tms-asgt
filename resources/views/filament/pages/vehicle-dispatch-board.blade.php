@@ -243,6 +243,18 @@
             $dutySummary = $this->getDutySummaryData();
         @endphp
 
+        {{-- CSS thuần thay vì class Tailwind mới: public/build trên server là volume riêng, không build lại khi git pull --}}
+        <style>
+            .duty-summary { order: -1; }
+            .duty-station-short { display: none; }
+            @media (min-width: 1024px) { .duty-summary { max-width: 48rem; } }
+            @media (max-width: 1023.98px) { .duty-detail-table { max-height: none !important; } }
+            @media (max-width: 639.98px) {
+                .duty-station-short { display: inline; }
+                .duty-station-full { display: none; }
+            }
+        </style>
+
         <div class="space-y-4">
             {{-- Ô tìm kiếm + Bộ lọc Điểm trực --}}
             <div class="flex flex-wrap items-center gap-2">
@@ -311,7 +323,7 @@
 
             {{-- Bảng Tổng hợp ở trên, danh sách ca trực full chiều rộng ở dưới; mobile chỉ cuộn ngang, không cuộn dọc lồng --}}
             <div class="flex flex-col gap-4">
-                <div class="dispatch-table-container overflow-auto rounded-xl ring-1 ring-gray-950/5 dark:ring-white/10 bg-white dark:bg-gray-900 shadow-xs max-h-[calc(100vh-11rem)] max-lg:max-h-none!">
+                <div class="dispatch-table-container overflow-auto rounded-xl ring-1 ring-gray-950/5 dark:ring-white/10 bg-white dark:bg-gray-900 shadow-xs max-h-[calc(100vh-11rem)] duty-detail-table">
                     <table class="dispatch-table w-full text-xs border-collapse font-sans">
                         <thead class="sticky top-0 z-20 shadow-sm">
                             <tr class="text-white text-[11px] font-bold tracking-wide uppercase dark:bg-slate-950" style="background-color: rgb(30 58 95)">
@@ -370,8 +382,8 @@
                                     <td class="border-r border-gray-100 dark:border-white/5 px-2 text-center text-gray-500">{{ $idx + 1 }}</td>
                                     <td class="border-r border-gray-100 dark:border-white/5 px-2 text-center">
                                         <span class="inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold ring-1 ring-inset ring-black/5 dark:ring-white/10 {{ $badgeTone }}">
-                                            <span class="sm:hidden">{{ \Illuminate\Support\Str::before($driver->station_display, ' (') }}</span>
-                                            <span class="max-sm:hidden">{{ $driver->station_display }}</span>
+                                            <span class="duty-station-short">{{ \Illuminate\Support\Str::before($driver->station_display, ' (') }}</span>
+                                            <span class="duty-station-full">{{ $driver->station_display }}</span>
                                         </span>
                                     </td>
                                     <td class="border-r border-gray-100 dark:border-white/5 px-3 font-semibold text-gray-900 dark:text-white">{{ $driver->name }}</td>
@@ -422,7 +434,7 @@
                 </div>
 
                 {{-- Bảng Tổng hợp ca trực lái xe --}}
-                <div class="order-first w-full lg:max-w-3xl rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-gray-900 shadow-xs overflow-hidden">
+                <div class="duty-summary w-full rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-gray-900 shadow-xs overflow-hidden">
                     <div class="border-b border-gray-200 dark:border-white/10 px-4 py-3 text-white font-bold text-xs uppercase tracking-wider" style="background-color: rgb(30 58 95)">
                         Tổng hợp ca trực lái xe
                     </div>
