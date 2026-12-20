@@ -246,7 +246,7 @@
         <div class="space-y-4">
             {{-- Ô tìm kiếm + Bộ lọc Điểm trực --}}
             <div class="flex flex-wrap items-center gap-2">
-                <div class="w-64">
+                <div class="w-full sm:w-64">
                     <x-filament::input.wrapper prefix-icon="heroicon-m-magnifying-glass">
                         <input
                             type="text"
@@ -309,42 +309,51 @@
                 @endforeach
             </div>
 
-            {{-- Grid 2-1: Trái là danh sách ca trực lái xe, Phải là bảng Tổng hợp ca trực lái xe --}}
-            <div class="grid grid-cols-3 gap-4 items-start">
-                <div class="dispatch-table-container col-span-2 overflow-auto rounded-xl ring-1 ring-gray-950/5 dark:ring-white/10 bg-white dark:bg-gray-900 shadow-xs max-h-[calc(100vh-11rem)]">
+            {{-- Bảng Tổng hợp ở trên, danh sách ca trực full chiều rộng ở dưới; mobile chỉ cuộn ngang, không cuộn dọc lồng --}}
+            <div class="flex flex-col gap-4">
+                <div class="dispatch-table-container overflow-auto rounded-xl ring-1 ring-gray-950/5 dark:ring-white/10 bg-white dark:bg-gray-900 shadow-xs max-h-[calc(100vh-11rem)] max-lg:max-h-none!">
                     <table class="dispatch-table w-full text-xs border-collapse font-sans">
                         <thead class="sticky top-0 z-20 shadow-sm">
                             <tr class="text-white text-[11px] font-bold tracking-wide uppercase dark:bg-slate-950" style="background-color: rgb(30 58 95)">
                                 <th class="border-r border-b border-white/10 py-2 px-2 text-center whitespace-nowrap">STT</th>
                                 <th class="border-r border-b border-white/10 py-2 px-2 text-center whitespace-nowrap">Điểm trực</th>
-                                <th class="border-r border-b border-white/10 py-2 px-3 text-left whitespace-nowrap">Lịch lái xe</th>
-                                <th class="border-r border-b border-white/10 py-2 px-2 text-center whitespace-nowrap">Xe chạy</th>
-                                <th class="border-r border-b border-white/10 py-2 px-2 text-center whitespace-nowrap">Xe vào ca</th>
-                                <th class="border-r border-b border-white/10 py-2 px-2 text-center whitespace-nowrap">Ca</th>
                                 @foreach ([
-                                    'trip_count' => 'Số chuyến',
-                                    'km_loaded' => 'Số Km CH',
-                                    'km_empty' => 'Số Km KH',
-                                    'total_km' => 'Tổng KM',
-                                    'wait_minutes' => 'Thời gian chờ',
-                                ] as $sortCol => $sortLabel)
-                                    <th
-                                        wire:click="sortDutyTable('{{ $sortCol }}')"
-                                        title="Bấm để sắp xếp theo {{ $sortLabel }}"
-                                        class="border-r border-b border-white/10 py-2 px-2 text-center whitespace-nowrap cursor-pointer hover:bg-white/10 select-none transition"
-                                    >
-                                        <span class="inline-flex items-center justify-center gap-1">
-                                            <span>{{ $sortLabel }}</span>
-                                            @if ($dutySortBy === $sortCol)
-                                                <span class="text-amber-300 text-[10px]">{{ $dutySortDirection === 'asc' ? '▲' : '▼' }}</span>
-                                            @else
-                                                <span class="text-white/40 text-[10px]">⇅</span>
-                                            @endif
-                                        </span>
-                                    </th>
+                                    ['label' => 'Lịch lái xe', 'sort' => null],
+                                    ['label' => 'Thời gian chờ', 'sort' => 'wait_minutes'],
+                                    ['label' => 'Xe chạy', 'sort' => null],
+                                    ['label' => 'Xe vào ca', 'sort' => null],
+                                    ['label' => 'Ca', 'sort' => null],
+                                    ['label' => 'Số chuyến', 'sort' => 'trip_count'],
+                                    ['label' => 'Số Km CH', 'sort' => 'km_loaded'],
+                                    ['label' => 'Số Km KH', 'sort' => 'km_empty'],
+                                    ['label' => 'Tổng KM', 'sort' => 'total_km'],
+                                    ['label' => 'Bắt đầu ca', 'sort' => null],
+                                    ['label' => 'Kết thúc ca', 'sort' => null],
+                                ] as $col)
+                                    @if ($col['sort'])
+                                        <th
+                                            wire:click="sortDutyTable('{{ $col['sort'] }}')"
+                                            title="Bấm để sắp xếp theo {{ $col['label'] }}"
+                                            class="border-r border-b border-white/10 py-2 px-2 text-center whitespace-nowrap cursor-pointer hover:bg-white/10 select-none transition"
+                                        >
+                                            <span class="inline-flex items-center justify-center gap-1">
+                                                <span>{{ $col['label'] }}</span>
+                                                @if ($dutySortBy === $col['sort'])
+                                                    <span class="text-amber-300 text-[10px]">{{ $dutySortDirection === 'asc' ? '▲' : '▼' }}</span>
+                                                @else
+                                                    <span class="text-white/40 text-[10px]">⇅</span>
+                                                @endif
+                                            </span>
+                                        </th>
+                                    @else
+                                        <th @class([
+                                            'border-b border-white/10 py-2 whitespace-nowrap',
+                                            'border-r' => ! $loop->last,
+                                            'px-3 text-left' => $loop->first,
+                                            'px-2 text-center' => ! $loop->first,
+                                        ])>{{ $col['label'] }}</th>
+                                    @endif
                                 @endforeach
-                                <th class="border-r border-b border-white/10 py-2 px-2 text-center whitespace-nowrap">Bắt đầu ca</th>
-                                <th class="border-b border-white/10 py-2 px-2 text-center whitespace-nowrap">Kết thúc ca</th>
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-gray-100 dark:divide-white/5">
@@ -361,10 +370,17 @@
                                     <td class="border-r border-gray-100 dark:border-white/5 px-2 text-center text-gray-500">{{ $idx + 1 }}</td>
                                     <td class="border-r border-gray-100 dark:border-white/5 px-2 text-center">
                                         <span class="inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold ring-1 ring-inset ring-black/5 dark:ring-white/10 {{ $badgeTone }}">
-                                            {{ $driver->station_display }}
+                                            <span class="sm:hidden">{{ \Illuminate\Support\Str::before($driver->station_display, ' (') }}</span>
+                                            <span class="max-sm:hidden">{{ $driver->station_display }}</span>
                                         </span>
                                     </td>
                                     <td class="border-r border-gray-100 dark:border-white/5 px-3 font-semibold text-gray-900 dark:text-white">{{ $driver->name }}</td>
+                                    <td
+                                        class="border-r border-gray-100 dark:border-white/5 px-2 text-center whitespace-nowrap {{ ($driver->wait_minutes ?? 0) >= 120 ? 'font-bold text-red-600 dark:text-red-400' : (($driver->wait_minutes ?? 0) >= 60 ? 'font-semibold text-amber-600 dark:text-amber-400' : 'text-gray-700 dark:text-gray-300') }}"
+                                        title="{{ $driver->last_pressed_at ? 'Bấm nút gần nhất lúc '.$driver->last_pressed_at->format('H:i d/m/Y') : '' }}"
+                                    >
+                                        {{ $driver->wait_minutes !== null ? \App\Filament\Pages\VehicleDispatchBoard::formatDurationMinutes($driver->wait_minutes) : '—' }}
+                                    </td>
                                     <td class="border-r border-gray-100 dark:border-white/5 px-2 text-center font-medium text-primary-600 dark:text-primary-400">{{ $driver->plate }}</td>
                                     <td class="border-r border-gray-100 dark:border-white/5 px-2 text-center font-medium {{ $driver->shift_vehicle_plate !== '—' ? 'text-indigo-600 dark:text-indigo-400' : 'text-gray-400' }}">{{ $driver->shift_vehicle_plate }}</td>
                                     <td class="border-r border-gray-100 dark:border-white/5 px-2 text-center font-bold text-gray-800 dark:text-gray-200">{{ $driver->shift_label }}</td>
@@ -372,12 +388,6 @@
                                     <td class="border-r border-gray-100 dark:border-white/5 px-2 text-center font-mono">{{ number_format($driver->km_loaded, 1) }}</td>
                                     <td class="border-r border-gray-100 dark:border-white/5 px-2 text-center font-mono">{{ number_format($driver->km_empty, 1) }}</td>
                                     <td class="border-r border-gray-100 dark:border-white/5 px-2 text-center font-mono font-bold text-gray-900 dark:text-white">{{ number_format($driver->total_km, 1) }}</td>
-                                    <td
-                                        class="border-r border-gray-100 dark:border-white/5 px-2 text-center whitespace-nowrap {{ ($driver->wait_minutes ?? 0) >= 120 ? 'font-bold text-red-600 dark:text-red-400' : (($driver->wait_minutes ?? 0) >= 60 ? 'font-semibold text-amber-600 dark:text-amber-400' : 'text-gray-700 dark:text-gray-300') }}"
-                                        title="{{ $driver->last_pressed_at ? 'Bấm nút gần nhất lúc '.$driver->last_pressed_at->format('H:i d/m/Y') : '' }}"
-                                    >
-                                        {{ $driver->wait_minutes !== null ? \App\Filament\Pages\VehicleDispatchBoard::formatDurationMinutes($driver->wait_minutes) : '—' }}
-                                    </td>
                                     <td class="border-r border-gray-100 dark:border-white/5 px-2 text-center {{ $driver->is_stale_shift ? 'text-amber-600 dark:text-amber-400 font-medium' : 'text-gray-600 dark:text-gray-300' }}">
                                         {{ $driver->start_time ? $driver->start_time->format('H:i d/m/Y') : '—' }}
                                     </td>
@@ -412,7 +422,7 @@
                 </div>
 
                 {{-- Bảng Tổng hợp ca trực lái xe --}}
-                <div class="col-span-1 rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-gray-900 shadow-xs overflow-hidden">
+                <div class="order-first w-full lg:max-w-3xl rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-gray-900 shadow-xs overflow-hidden">
                     <div class="border-b border-gray-200 dark:border-white/10 px-4 py-3 text-white font-bold text-xs uppercase tracking-wider" style="background-color: rgb(30 58 95)">
                         Tổng hợp ca trực lái xe
                     </div>
@@ -437,7 +447,7 @@
                         <tbody>
                             @foreach ($dutySummary['stations'] as $s)
                                 <tr class="hover:bg-gray-50 dark:hover:bg-white/5">
-                                    <td class="border border-gray-200 dark:border-white/10 px-3 py-2 font-medium text-gray-900 dark:text-white">{{ $s['label'] }}</td>
+                                    <td class="border border-gray-200 dark:border-white/10 px-3 py-2 font-medium whitespace-nowrap text-gray-900 dark:text-white">{{ $s['label'] }}</td>
                                     <td class="border border-gray-200 dark:border-white/10 px-2 py-2 text-center font-bold text-gray-900 dark:text-white">{{ $s['working_ttl'] }}</td>
                                     <td class="border border-gray-200 dark:border-white/10 px-2 py-2 text-center">{{ $s['morning_half'] }}</td>
                                     <td class="border border-gray-200 dark:border-white/10 px-2 py-2 text-center">{{ $s['night_half'] }}</td>
