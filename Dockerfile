@@ -21,7 +21,8 @@ RUN npm run build
 FROM dunglas/frankenphp:1-php${PHP_VERSION}-alpine
 
 # Install system utilities (PostgreSQL client for database backups)
-RUN apk add --no-cache postgresql16-client
+# Alpine 3.25 bỏ postgresql16; pg_dump 17 vẫn dump được server Postgres 16
+RUN apk add --no-cache postgresql17-client
 
 # Install essential PHP extensions for Laravel, PostgreSQL, Filament, and Queue/Reverb
 RUN install-php-extensions \
