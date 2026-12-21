@@ -793,3 +793,17 @@ test('global auto-apply fee with match_location_ids applies to pickup or deliver
     expect($dunnageFee->fresh()->matchesRoute($deliverToFukang->fresh()))->toBeTrue()
         ->and($dunnageFee->fresh()->matchesRoute($pickupAtFukang->fresh()))->toBeFalse();
 });
+
+test('out-of-range order chargeable weight is sanitized to null instead of overflowing chargeable_tonnage', function () {
+    $overflowOrder = ($this->makeOrder)(['chargeable_weight' => 9194.00]);
+    $charge = app(OrderChargeCalculator::class)->calculate($overflowOrder);
+
+    expect($charge->exists)->toBeTrue()
+        ->and($charge->chargeable_tonnage)->toBeNull()
+        ->and($charge->base_price)->toBeNull();
+
+    $negativeOrder = ($this->makeOrder)(['chargeable_weight' => -5]);
+    $negativeCharge = app(OrderChargeCalculator::class)->calculate($negativeOrder);
+
+    expect($negativeCharge->chargeable_tonnage)->toBeNull();
+});

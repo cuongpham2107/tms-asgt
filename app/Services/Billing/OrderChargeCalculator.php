@@ -26,6 +26,9 @@ use Illuminate\Support\Collection;
  */
 class OrderChargeCalculator
 {
+    /** Giới hạn của cột order_charges.chargeable_tonnage decimal(5, 2). */
+    public const MAX_CHARGEABLE_TONNAGE = 999.99;
+
     /** @var array<string, Collection<int, WaitingFeeRate>> Bảng giá phí chờ theo khách + loại phụ phí, đọc 1 lần cho cả lần xuất bảng kê. */
     private array $waitingRatesByCustomer = [];
 
@@ -53,7 +56,7 @@ class OrderChargeCalculator
                 'cancel_trip_percent' => (float) ($order->customer?->cancel_trip_percent ?? 0),
                 'cargo_type' => $order->cargo_type,
                 'rate_type' => (string) $order->rate_type,
-                'chargeable_tonnage' => $order->chargeable_weight,
+                'chargeable_tonnage' => self::sanitizeChargeableTonnage($order->chargeable_weight),
                 'is_return_trip' => (bool) $order->is_return_trip,
                 'delivery_notes' => [[
                     'number' => null,
@@ -63,7 +66,7 @@ class OrderChargeCalculator
             ]);
         }
 
-        $charge->chargeable_tonnage ??= $order->chargeable_weight;
+        $charge->chargeable_tonnage = self::sanitizeChargeableTonnage($charge->chargeable_tonnage ?? $order->chargeable_weight);
         $charge->trip_id = $order->trip_id;
 
         $this->applyFreightRate($order, $charge, $chargeDate);
@@ -156,6 +159,26 @@ class OrderChargeCalculator
         $charge->unsetRelation('fees');
     }
 
+    public static function sanitizeChargeableTonnage(mixed $value): ?float
+    {
+        if (blank($value)) {
+            return null;
+        }
+
+        $clean = str_replace(',', '.', trim((string) $value));
+        if (! is_numeric($clean)) {
+            return null;
+        }
+
+        $tonnage = round((float) $clean, 2);
+
+        if ($tonnage < 0 || $tonnage > self::MAX_CHARGEABLE_TONNAGE) {
+            return null;
+        }
+
+        return $tonnage;
+    }
+
     public static function parseKgToTons(mixed $weight): ?float
     {
         if (blank($weight)) {
@@ -185,7 +208,7 @@ class OrderChargeCalculator
         $draft = (clone $charge)->fill([
             'cargo_type' => $cargoType ?? $charge->cargo_type ?? $order->cargo_type ?? CargoType::Gcr,
             'rate_type' => (string) ($attributes['rate_type'] ?? ''),
-            'chargeable_tonnage' => is_numeric($attributes['chargeable_tonnage'] ?? null) ? $attributes['chargeable_tonnage'] : null,
+            'chargeable_tonnage' => self::sanitizeChargeableTonnage($attributes['chargeable_tonnage'] ?? null),
             'delivery_notes' => $attributes['delivery_notes'] ?? $charge->delivery_notes ?? [],
             'is_return_trip' => (bool) ($attributes['is_return_trip'] ?? false),
             'return_trip_percent' => (float) ($attributes['return_trip_percent'] ?? 0),

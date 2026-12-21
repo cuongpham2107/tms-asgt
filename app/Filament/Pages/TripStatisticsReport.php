@@ -884,6 +884,7 @@ class TripStatisticsReport extends Page
                 }
 
                 $charge->fill(Arr::only($data, self::EDITABLE_CHARGE_FIELDS));
+                $charge->chargeable_tonnage = OrderChargeCalculator::sanitizeChargeableTonnage($charge->chargeable_tonnage);
                 $charge->delivery_notes = collect($data['delivery_notes'] ?? [])
                     ->map(function (array $note): array {
                         $raw = $note['chargeable_weight'] ?? null;
@@ -960,9 +961,7 @@ class TripStatisticsReport extends Page
                 $updates['cargo_type'] = filled($formData['cargo_type']) ? CargoType::tryFrom((string) $formData['cargo_type']) : $charge->cargo_type;
             }
             if (array_key_exists('chargeable_tonnage', $formData)) {
-                $updates['chargeable_tonnage'] = filled($formData['chargeable_tonnage']) && is_numeric($formData['chargeable_tonnage'])
-                    ? (float) $formData['chargeable_tonnage']
-                    : null;
+                $updates['chargeable_tonnage'] = OrderChargeCalculator::sanitizeChargeableTonnage($formData['chargeable_tonnage']);
             }
             if (array_key_exists('rate_type', $formData)) {
                 $updates['rate_type'] = (string) ($formData['rate_type'] ?? '');
@@ -1709,7 +1708,7 @@ class TripStatisticsReport extends Page
                                     ->live()->afterStateUpdated(fn (Get $get, Set $set) => $refreshPrice($get, $set, notify: true)),
                                 SurchargeType::select('surcharge_type')->label('Loại hình tính phụ phí')
                                     ->live()->afterStateUpdated($refreshWaiting),
-                                TextInput::make('chargeable_tonnage')->label('Trọng tải tính cước')->numeric()->minValue(0)->suffix('tấn')
+                                TextInput::make('chargeable_tonnage')->label('Trọng tải tính cước')->numeric()->minValue(0)->maxValue(OrderChargeCalculator::MAX_CHARGEABLE_TONNAGE)->suffix('tấn')
                                     ->live(debounce: 500)->afterStateUpdated(function (Get $get, Set $set) use ($refreshPrice, $refreshWaiting): void {
                                         $refreshPrice($get, $set, notify: true);
                                         $refreshWaiting($get, $set);

@@ -7,19 +7,19 @@ use App\Enums\OrderType;
 use App\Filament\Forms\Components\DriverPicker;
 use App\Filament\Forms\Components\VehiclePicker;
 use App\Filament\Resources\Orders\Actions\Concerns\CreatesOrderTransportCards;
+use App\Filament\Resources\Orders\Schemas\OrderForm;
+use App\Models\FreightRate;
 use App\Models\Order;
 use App\Services\Notification\DriverNotificationService;
 use App\Services\Order\OrderDispatchService;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
-use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Support\Enums\Width;
-use Filament\Support\RawJs;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\HtmlString;
 use Throwable;
@@ -61,13 +61,13 @@ class AssignTransportAction extends CreatesOrderTransportCards
                     ->content(new HtmlString('<div class="p-3 bg-amber-50 border border-amber-200 text-amber-800 dark:bg-amber-950 dark:border-amber-800 dark:text-amber-300 rounded-lg text-sm flex items-center gap-2 mb-2">⚠️ <strong>Cảnh báo:</strong> Đơn hàng ngoài này chưa có trọng tải tính cước. Vui lòng nhập trước khi gán chuyến!</div>'))
                     ->visible(fn (Order $record): bool => $record->type === OrderType::External && ($record->chargeable_weight === null || $record->chargeable_weight === '')),
 
-                TextInput::make('chargeable_weight')
+                OrderForm::chargeableWeightSelect()
                     ->label('Trọng tải tính cước')
-                    ->suffix('tấn')
-                    ->mask(RawJs::make('$money($input)'))
-                    ->stripCharacters(',')
-                    ->numeric()
-                    ->default(fn (Order $record) => $record->chargeable_weight)
+                    ->default(static function (Order $record): ?string {
+                        $key = FreightRate::tonnageKey($record->chargeable_weight);
+
+                        return array_key_exists($key, OrderForm::CHARGEABLE_WEIGHT_OPTIONS) ? $key : null;
+                    })
                     ->required(fn (Order $record): bool => $record->type === OrderType::External)
                     ->visible(fn (Order $record): bool => $record->type === OrderType::External),
 

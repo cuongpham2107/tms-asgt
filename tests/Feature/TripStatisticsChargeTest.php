@@ -621,3 +621,27 @@ test('editing summary unloading time on a single-point order updates waiting pre
         ->fillForm(['summary_unloaded_at' => '2026-10-21 15:30:00'])
         ->assertMountedActionModalSee(['Đóng hàng 60\' + hạ hàng 330\'', 'tính 150\' = 3 × 50.000 đ']);
 });
+
+test('charge modal rejects chargeable_tonnage exceeding database precision', function () {
+    ($this->page)()
+        ->callAction(
+            TestAction::make('editCharge')->arguments(['orderId' => $this->order->id]),
+            data: [
+                'chargeable_tonnage' => 9194,
+            ],
+        )
+        ->assertHasActionErrors(['chargeable_tonnage' => 'max']);
+});
+
+test('charge modal opens cleanly when order has an out-of-range chargeable_weight', function () {
+    $this->order->charge()->delete();
+    $this->order->update(['chargeable_weight' => 9194.00]);
+
+    ($this->page)()
+        ->mountAction('editCharge', arguments: ['orderId' => $this->order->id])
+        ->assertActionMounted('editCharge');
+
+    $charge = OrderCharge::where('order_id', $this->order->id)->firstOrFail();
+
+    expect($charge->chargeable_tonnage)->toBeNull();
+});

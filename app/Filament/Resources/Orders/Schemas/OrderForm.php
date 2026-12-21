@@ -58,6 +58,10 @@ class OrderForm extends CreatesOrderTransportCards
             ->suffix('tấn')
             ->native(false)
             ->options(self::CHARGEABLE_WEIGHT_OPTIONS)
+            ->in(array_keys(self::CHARGEABLE_WEIGHT_OPTIONS))
+            ->validationMessages([
+                'in' => 'Tải trọng tính cước phải nằm trong danh sách lựa chọn có sẵn.',
+            ])
             ->formatStateUsing(static function (mixed $state): ?string {
                 $key = FreightRate::tonnageKey($state);
 
