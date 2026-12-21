@@ -97,6 +97,10 @@ interface Row {
     plannedLoadingAt: string;
     plannedLoadingAtTitle: string | null;
     plannedLoadingTs: number | null;
+    totalElapsed: string;
+    totalElapsedMinutes: number | null;
+    totalElapsedTone: "danger" | "warning" | "muted" | "normal";
+    totalElapsedTooltip: string;
     xeCho: string;
     xeChoMinutes: number | null;
     xeChoTone: "danger" | "warning" | "success" | "muted" | "normal";
@@ -315,6 +319,12 @@ const compareRowsByColumn = (
             return compareNumbers(
                 a.plannedLoadingTs,
                 b.plannedLoadingTs,
+                direction,
+            );
+        case "Tổng thời gian":
+            return compareNumbers(
+                a.totalElapsedMinutes,
+                b.totalElapsedMinutes,
                 direction,
             );
         case "Xe chờ":
@@ -754,6 +764,18 @@ const DispatchRow = memo(function DispatchRow({
                 </td>
             </>
         ),
+        "Tổng thời gian": (
+            <>
+            <td
+                className={`${cellClass} px-1.5 text-center font-medium`}
+                title={row.totalElapsedTooltip}
+            >
+                <span className={xeChoTones[row.totalElapsedTone]}>
+                    {row.totalElapsed}
+                </span>
+            </td>
+            </>
+        ),
         "Xe chờ": (
             <>
             <td
@@ -1091,6 +1113,15 @@ const DispatchRow = memo(function DispatchRow({
                                 >
                                     {trip.plannedLoadingAt}
                                 </td>
+                            </>
+                        ),
+                        "Tổng thời gian": (
+                            <>
+                            <td
+                                className={`${cellClass} px-1.5 text-center text-gray-400`}
+                            >
+                                —
+                            </td>
                             </>
                         ),
                         "Xe chờ": (
@@ -1466,7 +1497,7 @@ function DispatchTable({
     );
 
     const isRent = configuration.ownerType === "rent";
-    const colCount = configuration.columns.length || (isRent ? 13 : 18);
+    const colCount = configuration.columns.length || (isRent ? 13 : 19);
 
     const filterOptions = useMemo(() => {
         const orderTypes = new Set<string>();

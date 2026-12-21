@@ -32,7 +32,7 @@ class VehicleDispatchTable extends Widget
 
     /** @var array<int, string> */
     private const COLUMNS = [
-        'Địa điểm', 'HT', 'BSX', 'Lái xe', 'Trực', 'Trạng thái', 'Xe chờ', 'Điểm đi', 'Điểm đến',
+        'Địa điểm', 'HT', 'BSX', 'Lái xe', 'Trực', 'Trạng thái', 'Tổng thời gian', 'Xe chờ', 'Điểm đi', 'Điểm đến',
         'Khách hàng', 'Loại đơn', 'Vị trí GPS', 'Tốc độ', 'Status', 'Chuyến', 'Đơn chờ', 'Phân loại', 'KM over',
     ];
 
@@ -129,6 +129,7 @@ class VehicleDispatchTable extends Widget
         $xeCho = $isRentRow && $activeTrip?->status === TripStatus::Completed
             ? ['text' => '—', 'tooltip' => 'Chuyến đã hoàn thành', 'minutes' => 0, 'isAlert' => false, 'isWarning' => false]
             : VehicleDispatchBoard::getXeChoData($vehicle);
+        $totalElapsed = $isRentRow ? null : VehicleDispatchBoard::getTotalElapsedData($vehicle);
         $kmOver = VehicleDispatchBoard::getKmOverData($vehicle);
         $station = VehicleDispatchBoard::getDriverStation($vehicle);
 
@@ -166,6 +167,15 @@ class VehicleDispatchTable extends Widget
             'plannedLoadingAt' => VehicleDispatchBoard::getPlannedLoadingAt($vehicle),
             'plannedLoadingAtTitle' => VehicleDispatchBoard::getPlannedLoadingAtTitle($vehicle),
             'plannedLoadingTs' => VehicleDispatchBoard::getPlannedLoadingTimestamp($vehicle),
+            'totalElapsed' => $totalElapsed['text'] ?? '—',
+            'totalElapsedMinutes' => $totalElapsed['minutes'] ?? null,
+            'totalElapsedTone' => match (true) {
+                (bool) ($totalElapsed['isAlert'] ?? false) => 'danger',
+                (bool) ($totalElapsed['isWarning'] ?? false) => 'warning',
+                ($totalElapsed['text'] ?? '—') === '—' => 'muted',
+                default => 'normal',
+            },
+            'totalElapsedTooltip' => $totalElapsed['tooltip'] ?? '',
             'xeCho' => $xeCho['text'],
             'xeChoMinutes' => $xeCho['text'] === '—' ? null : (int) $xeCho['minutes'],
             'xeChoTone' => match (true) {

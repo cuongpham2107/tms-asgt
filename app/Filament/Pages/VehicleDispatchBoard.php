@@ -1544,6 +1544,84 @@ class VehicleDispatchBoard extends Page implements HasTable
     }
 
     /**
+     * Tổng thời gian kể từ lúc đến điểm nhận hàng (ArrivedPickup) đến hiện tại
+     * cho các chuyến chưa giao xong (đếm qua Đến lấy hàng, Đi giao hàng, Đến giao hàng, Đảo lái).
+     *
+     * @return array{text: string, tooltip: string, minutes: ?int, isAlert: bool, isWarning: bool}
+     */
+    public static function getTotalElapsedData(Vehicle $record): array
+    {
+        $empty = [
+            'text' => '—',
+            'tooltip' => 'Chưa có chuyến đang giao hàng',
+            'minutes' => null,
+            'isAlert' => false,
+            'isWarning' => false,
+        ];
+
+        if (in_array($record->status, [VehicleStatus::Off, VehicleStatus::Bdsc], true)) {
+            return $empty;
+        }
+
+        $activeTrip = $record->active_trip;
+
+        if ($activeTrip === null || $activeTrip->is_bdsc || $activeTrip->is_empty_run) {
+            return $empty;
+        }
+
+        $status = $activeTrip->status instanceof TripStatus
+            ? $activeTrip->status
+            : TripStatus::tryFrom((string) $activeTrip->status);
+
+        if (! in_array($status, [
+            TripStatus::ArrivedPickup,
+            TripStatus::Delivering,
+            TripStatus::ArrivedDelivery,
+            TripStatus::DriverSwap,
+        ], true)) {
+            return $empty;
+        }
+
+        $checkpoints = $activeTrip->relationLoaded('checkpoints')
+            ? $activeTrip->checkpoints
+            : $activeTrip->checkpoints;
+
+        $arrivedPickupCp = $checkpoints
+            ->filter(function ($cp): bool {
+                $type = $cp->checkpoint_type instanceof CheckpointType
+                    ? $cp->checkpoint_type
+                    : CheckpointType::tryFrom((string) $cp->checkpoint_type);
+
+                return $type === CheckpointType::ArrivedPickup;
+            })
+            ->sortBy(fn ($cp) => $cp->occurred_at ?? $cp->created_at)
+            ->first();
+
+        if ($arrivedPickupCp === null) {
+            return [
+                ...$empty,
+                'tooltip' => "Chưa có mốc đến nhận hàng (Chuyến {$activeTrip->trip_code})",
+            ];
+        }
+
+        $arrivedAt = $arrivedPickupCp->occurred_at ?? $arrivedPickupCp->created_at;
+
+        if ($arrivedAt === null) {
+            return $empty;
+        }
+
+        $diff = $arrivedAt->isFuture() ? 0 : (int) $arrivedAt->diffInMinutes(now());
+
+        return [
+            'text' => self::formatDurationMinutes($diff),
+            'tooltip' => "Đến nhận hàng lúc {$arrivedAt->format('H:i d/m')} (Chuyến {$activeTrip->trip_code}) — Tổng thời gian {$diff} phút",
+            'minutes' => $diff,
+            'isAlert' => $diff >= 360,
+            'isWarning' => $diff >= 240 && $diff < 360,
+        ];
+    }
+
+    /**
      * Rút gọn địa chỉ GPS thành "xã/phường/quận/huyện, tỉnh/thành phố" (ví dụ: "Phổ Yên, Thái Nguyên").
      */
     public static function formatShortAddress(?string $address): string

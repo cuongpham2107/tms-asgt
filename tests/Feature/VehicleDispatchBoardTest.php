@@ -2481,7 +2481,56 @@ test('driver who moved to another vehicle only shows on the latest vehicle and t
 
 test('vehicle dispatch board puts driver columns after plate and merges driver name with duty station', function () {
     expect(dispatchWidgetConfiguration()['columns'])->toBe([
-        'Địa điểm', 'HT', 'BSX', 'Lái xe', 'Trực', 'Trạng thái', 'Xe chờ', 'Điểm đi', 'Điểm đến',
+        'Địa điểm', 'HT', 'BSX', 'Lái xe', 'Trực', 'Trạng thái', 'Tổng thời gian', 'Xe chờ', 'Điểm đi', 'Điểm đến',
         'Khách hàng', 'Loại đơn', 'Vị trí GPS', 'Tốc độ', 'Status', 'Chuyến', 'Đơn chờ', 'Phân loại', 'KM over',
     ]);
+});
+
+test('total elapsed column counts from arrived_pickup through arrived_delivery and stops at delivered on company tab only', function () {
+    $this->travelTo(Carbon::parse('2026-10-21 15:00:00'));
+
+    $vehicle = Vehicle::create([
+        'plate_number' => '20C-ELAPSED-01',
+        'type' => VehicleOwnerType::Company,
+        'status' => VehicleStatus::Running,
+        'is_active' => true,
+    ]);
+
+    $trip = Trip::create([
+        'trip_code' => 'TRIP-ELAPSED-01',
+        'vehicle_id' => $vehicle->id,
+        'status' => TripStatus::ArrivedDelivery,
+        'started_at' => Carbon::parse('2026-10-21 10:00:00'),
+    ]);
+
+    TripCheckpoint::create([
+        'trip_id' => $trip->id,
+        'checkpoint_type' => CheckpointType::ArrivedPickup,
+        'occurred_at' => Carbon::parse('2026-10-21 10:30:00'),
+    ]);
+
+    TripCheckpoint::create([
+        'trip_id' => $trip->id,
+        'checkpoint_type' => CheckpointType::ArrivedDelivery,
+        'occurred_at' => Carbon::parse('2026-10-21 14:00:00'),
+    ]);
+
+    $row = dispatchWidgetRowFor('20C-ELAPSED-01');
+    expect($row['totalElapsed'])->toBe('4h 30p')
+        ->and($row['totalElapsedMinutes'])->toBe(270)
+        ->and($row['totalElapsedTone'])->toBe('warning')
+        ->and($row['xeCho'])->toBe('1h');
+
+    // Khi đã giao xong (Delivered) thì dừng đếm tổng thời gian.
+    $trip->update(['status' => TripStatus::Delivered]);
+    expect(dispatchWidgetRowFor('20C-ELAPSED-01')['totalElapsed'])->toBe('—')
+        ->and(dispatchWidgetRowFor('20C-ELAPSED-01')['totalElapsedMinutes'])->toBeNull();
+
+    // Khi mới bắt đầu chuyến (chưa đến nhận hàng) cũng không đếm.
+    $trip->update(['status' => TripStatus::Started]);
+    expect(dispatchWidgetRowFor('20C-ELAPSED-01')['totalElapsed'])->toBe('—');
+
+    // Tab Xe thuê không hiển thị cột Tổng thời gian.
+    expect(dispatchWidgetConfiguration(['activeOwnerType' => 'rent'])['columns'])
+        ->not->toContain('Tổng thời gian');
 });
