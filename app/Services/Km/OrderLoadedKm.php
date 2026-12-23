@@ -47,13 +47,40 @@ class OrderLoadedKm
     }
 
     /**
+     * Số điểm giao của các đơn chưa hoàn thành (truy vấn gộp 1 lần cho nhiều chuyến, tránh N+1).
+     *
+     * @param  list<int>  $orderIds
+     * @return array<int, int> order_id => số điểm giao
+     */
+    public static function incompleteOrderPointCounts(array $orderIds): array
+    {
+        $uniqueIds = array_values(array_unique(array_filter(array_map('intval', $orderIds))));
+
+        if ($uniqueIds === []) {
+            return [];
+        }
+
+        return OrderDeliveryPoint::query()
+            ->whereIn('order_id', Order::query()
+                ->whereIn('id', $uniqueIds)
+                ->where('status', '!=', OrderStatus::Completed->value)
+                ->select('id'))
+            ->groupBy('order_id')
+            ->selectRaw('order_id, count(*) as aggregate')
+            ->pluck('aggregate', 'order_id')
+            ->mapWithKeys(fn (mixed $count, mixed $orderId): array => [(int) $orderId => (int) $count])
+            ->all();
+    }
+
+    /**
      * Số mốc Hoàn thành một đơn phải có thì mới hết hàng trên xe. Đơn chưa hoàn thành còn chở hàng
      * cho tới khi đủ số điểm giao; đơn đã hoàn thành lấy số mốc thực có (đơn cũ có thể thiếu mốc).
      *
      * @param  Collection<int, TripCheckpoint>  $checkpoints  mốc arrived_pickup / completed có order_id
+     * @param  array<int, int>|null  $preloadedPointCounts  map order_id => số điểm giao đã nạp sẵn cho đơn chưa hoàn thành
      * @return array<int, int> order_id => số mốc Hoàn thành cần có
      */
-    public static function expectedCompletions(Collection $checkpoints): array
+    public static function expectedCompletions(Collection $checkpoints, ?array $preloadedPointCounts = null): array
     {
         $expected = $checkpoints
             ->filter(fn (TripCheckpoint $cp): bool => $cp->getRawOriginal('checkpoint_type') === 'completed')
@@ -64,17 +91,12 @@ class OrderLoadedKm
             return [];
         }
 
-        $pointCounts = OrderDeliveryPoint::query()
-            ->whereIn('order_id', Order::query()
-                ->whereIn('id', array_keys($expected))
-                ->where('status', '!=', OrderStatus::Completed->value)
-                ->select('id'))
-            ->groupBy('order_id')
-            ->selectRaw('order_id, count(*) as aggregate')
-            ->pluck('aggregate', 'order_id');
+        $pointCounts = $preloadedPointCounts ?? self::incompleteOrderPointCounts(array_keys($expected));
 
-        foreach ($pointCounts as $orderId => $pointCount) {
-            $expected[(int) $orderId] = max($expected[(int) $orderId], (int) $pointCount);
+        foreach ($expected as $orderId => $completedCount) {
+            if (isset($pointCounts[$orderId])) {
+                $expected[$orderId] = max($completedCount, $pointCounts[$orderId]);
+            }
         }
 
         return $expected;

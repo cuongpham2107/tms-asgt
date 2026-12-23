@@ -176,7 +176,7 @@ class TripKmSplitService
 
         $activeOrderIds = collect($preloadedIds->values());
 
-        $completedCounts = OrderLoadedKm::expectedCompletions($events);
+        $completedCounts = OrderLoadedKm::expectedCompletions($events, $data->incompleteOrderPointCounts);
         $completedSeen = [];
 
         $ranges = [];

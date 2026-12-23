@@ -21,10 +21,12 @@ final class TripKmData
     /**
      * @param  Collection<int, TripCheckpoint>  $checkpoints  sắp theo id
      * @param  Collection<int, DriverSwap>  $swaps  sắp theo id
+     * @param  array<int, int>|null  $incompleteOrderPointCounts  order_id => số điểm giao cho đơn chưa hoàn thành
      */
     public function __construct(
         public readonly Collection $checkpoints,
         public readonly Collection $swaps,
+        public readonly ?array $incompleteOrderPointCounts = null,
     ) {}
 
     public static function forTrip(Trip $trip): self
@@ -46,13 +48,24 @@ final class TripKmData
             return [];
         }
 
-        $checkpoints = TripCheckpoint::whereIn('trip_id', $tripIds)->orderBy('id')->get()->groupBy('trip_id');
+        $allCheckpoints = TripCheckpoint::whereIn('trip_id', $tripIds)->orderBy('id')->get();
+        $completedOrderIds = $allCheckpoints
+            ->filter(fn (TripCheckpoint $cp): bool => self::type($cp) === CheckpointType::Completed->value && $cp->order_id !== null)
+            ->pluck('order_id')
+            ->map(fn (mixed $id): int => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+        $incompleteOrderPointCounts = OrderLoadedKm::incompleteOrderPointCounts($completedOrderIds);
+
+        $checkpoints = $allCheckpoints->groupBy('trip_id');
         $swaps = DriverSwap::whereIn('trip_id', $tripIds)->orderBy('id')->get()->groupBy('trip_id');
 
         return $tripIds->mapWithKeys(fn (int $tripId): array => [
             $tripId => new self(
                 $checkpoints->get($tripId, collect())->values(),
                 $swaps->get($tripId, collect())->values(),
+                $incompleteOrderPointCounts,
             ),
         ])->all();
     }
