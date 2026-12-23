@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Enums\TripStatus;
 use App\Models\Trip;
 use App\Models\Vehicle;
+use App\Models\VehicleKmCycle;
 use App\Services\Km\VehicleKmCycleRecorder;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
@@ -32,7 +33,18 @@ class SnapshotMonthlyVehicleKmCommand extends Command
         DB::transaction(function () use ($recorder, $newStartKm, $cycleStart, $cycleEnd, &$recorded, &$deferredCount, &$regularCount): void {
             $vehicles = Vehicle::query()->whereIn('id', array_keys($newStartKm['all']))->get();
 
+            // Chạy lại trong ngày sau khi kế toán đã chốt km đầu kỳ mới: giữ số đã chốt.
+            $confirmedIds = VehicleKmCycle::query()
+                ->where('cycle_start', VehicleKmCycleRecorder::cycleStartFor($cycleEnd))
+                ->whereNotNull('start_km_confirmed_at')
+                ->pluck('vehicle_id')
+                ->flip();
+
             foreach ($vehicles as $vehicle) {
+                if ($confirmedIds->has($vehicle->id)) {
+                    continue;
+                }
+
                 $endKm = $newStartKm['all'][$vehicle->id];
 
                 // Lưu kỳ vừa kết thúc trước khi ghi đè km đầu kỳ (cùng công thức cột KM over trên bảng điều xe).

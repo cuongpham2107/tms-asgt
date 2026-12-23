@@ -243,6 +243,7 @@ return [
     'custom_permissions' => [
         'Use:DataAssistant' => 'Dùng trợ lý dữ liệu (chat AI)',
         'Update:TripCharge' => 'Chỉnh sửa cước & bảng kê (tính lại, khoá/mở khoá, import cân kiện)',
+        'Update:VehicleKmCycle' => 'Import km đầu kỳ KM over đã chốt với kế toán',
         'Manage:StaffAccounts' => 'Tạo và sửa tài khoản nhân viên',
         'Receive:TripDeliveredNotification' => 'Nhận thông báo chuyến đã giao hàng',
         'Receive:DriverSwapNotification' => 'Nhận thông báo tài xế đảo lái',

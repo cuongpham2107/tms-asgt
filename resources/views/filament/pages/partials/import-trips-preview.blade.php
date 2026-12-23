@@ -3,11 +3,11 @@
     $counts = $rows->countBy('status');
     $hasErrors = ($counts['error'] ?? 0) > 0;
     $statuses = [
-        'new' => ['Sẽ tạo', 'success'],
+        'new' => [$newLabel ?? 'Sẽ tạo', 'success'],
         'skipped' => ['Bỏ qua', 'gray'],
         'error' => ['Lỗi', 'danger'],
     ];
-    $columns = [
+    $columns ??= [
         'service' => 'Loại hình',
         'plate' => 'BSX',
         'journey' => 'Hành trình',

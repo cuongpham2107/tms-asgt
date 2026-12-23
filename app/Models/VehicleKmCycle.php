@@ -8,7 +8,8 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * Km của một xe trong một chu kỳ chốt KM over (12:00 ngày 23 → 12:00 ngày 23 tháng sau), ghi lúc job chốt chạy và không đổi về sau.
+ * Km của một xe trong một chu kỳ chốt KM over (12:00 ngày 23 → 12:00 ngày 23 tháng sau), ghi lúc job chốt chạy;
+ * sau đó chỉ đổi khi import km đầu kỳ đã chốt với kế toán (CycleStartKmImporter).
  */
 class VehicleKmCycle extends Model
 {
@@ -43,7 +44,25 @@ class VehicleKmCycle extends Model
             'km_limit' => 'integer',
             'over_fee_per_km' => 'integer',
             'over_fee' => 'integer',
+            'start_km_confirmed_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Đặt km đầu / cuối kỳ và tính lại km chạy, km vượt, tiền vượt theo định mức, đơn giá đã lưu của chính kỳ này.
+     */
+    public function applyKm(float $startKm, float $endKm): static
+    {
+        $kmRun = max(0.0, $endKm - $startKm);
+        $overKm = $this->tracks_km_over ? max(0.0, $kmRun - $this->km_limit) : 0.0;
+
+        return $this->fill([
+            'start_km' => $startKm,
+            'end_km' => $endKm,
+            'km_run' => $kmRun,
+            'over_km' => $overKm,
+            'over_fee' => (int) round($overKm * $this->over_fee_per_km),
+        ]);
     }
 
     public function vehicle(): BelongsTo

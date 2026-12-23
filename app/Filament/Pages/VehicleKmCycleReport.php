@@ -2,22 +2,34 @@
 
 namespace App\Filament\Pages;
 
+use App\Models\Vehicle;
 use App\Models\VehicleKmCycle;
 use App\Services\Export\SimpleTableExcelExporter;
+use App\Services\Import\CycleStartKmImporter;
+use App\Services\Km\VehicleKmCycleRecorder;
 use App\Services\Km\VehicleKmReportService;
 use BackedEnum;
 use BezhanSalleh\FilamentShield\Traits\HasPageShield;
 use Carbon\Carbon;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
+use Filament\Forms\Components\FileUpload;
+use Filament\Forms\Components\Placeholder;
+use Filament\Notifications\Notification;
 use Filament\Pages\Page;
+use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Wizard\Step;
+use Filament\Support\Enums\Width;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Concerns\InteractsWithTable;
 use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
+use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Arr;
 use Livewire\Attributes\Url;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use UnitEnum;
 
@@ -47,6 +59,15 @@ class VehicleKmCycleReport extends Page implements HasTable
     /** Tháng KM over đang xem (Y-m, tháng của mốc chốt cuối kỳ); trống thì lấy kỳ mới nhất. */
     #[Url]
     public ?string $month = null;
+
+    /** Số xe sẽ lưu ở bước xem lại; 0 khi file còn lỗi hoặc không có gì đổi. */
+    public int $importableKmCount = 0;
+
+    /** Kỳ lúc xem lại file; lưu mà đã sang kỳ khác thì từ chối. */
+    public string $importCycleStart = '';
+
+    /** @var array<string, array{error: ?string, rows: list<array<string, mixed>>}> */
+    protected array $startKmPreviews = [];
 
     /** @var array<int, array{start_km: ?float, start_at: ?Carbon, start_in_range: bool, end_km: ?float, end_at: ?Carbon, km_run: ?float, trip_count: int}>|null km tính từ mốc chuyến trong kỳ đang chọn, theo vehicle_id */
     protected ?array $checkpointSummary = null;
@@ -94,6 +115,7 @@ class VehicleKmCycleReport extends Page implements HasTable
                     ->default(true),
             ])
             ->headerActions([
+                $this->importStartKmAction(),
                 Action::make('exportExcel')
                     ->label('Xuất Excel')
                     ->icon('heroicon-m-arrow-down-tray')
@@ -124,6 +146,113 @@ class VehicleKmCycleReport extends Page implements HasTable
                 ->color('primary')
                 ->button(),
         ];
+    }
+
+    /**
+     * Cập nhật km đầu kỳ đang chạy theo số đã chốt với kế toán; chỉ hiện khi đang xem đúng kỳ đó.
+     */
+    private function importStartKmAction(): Action
+    {
+        return Action::make('importStartKm')
+            ->label('Import km đầu kỳ')
+            ->icon('heroicon-m-arrow-up-tray')
+            ->color('info')
+            ->visible(fn (): bool => $this->selectedCycleStart() === VehicleKmCycleRecorder::cycleStartFor(now())->toDateTimeString())
+            ->authorize(fn (): bool => auth()->user()?->can(CycleStartKmImporter::PERMISSION) ?? false)
+            ->modalHeading(fn (): string => 'Import km đầu kỳ '.mb_strtolower($this->cycleOptions()[$this->selectedMonth()]['short'] ?? ''))
+            ->modalWidth(Width::SevenExtraLarge)
+            ->steps([
+                Step::make('Chọn file')
+                    ->description('Chưa lưu gì ở bước này')
+                    ->schema([
+                        FileUpload::make('file')
+                            ->label('File Excel')
+                            ->helperText('File cần 2 cột: Biển số xe, Km đầu kỳ. Chỉ điền km cho xe cần sửa, xe để trống giữ nguyên; km cuối kỳ trước và tiền vượt kỳ trước được tính lại theo số này.')
+                            ->hintAction(Action::make('downloadStartKmTemplate')
+                                ->label('Tải file mẫu')
+                                ->icon('heroicon-m-arrow-down-tray')
+                                ->action(fn (): StreamedResponse => $this->downloadStartKmTemplate()))
+                            ->acceptedFileTypes([
+                                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                                'application/vnd.ms-excel',
+                            ])
+                            ->storeFiles(false)
+                            ->required(),
+                    ])
+                    ->afterValidation(function (Get $get): void {
+                        $this->importCycleStart = VehicleKmCycleRecorder::cycleStartFor(now())->toDateTimeString();
+                        $rows = collect($this->previewStartKm($get('file'))['rows'] ?? []);
+                        $this->importableKmCount = $rows->contains('status', 'error') ? 0 : $rows->where('status', 'new')->count();
+                    }),
+                Step::make('Xem lại dữ liệu')
+                    ->description('Kiểm tra rồi mới lưu')
+                    ->schema([
+                        Placeholder::make('preview')
+                            ->hiddenLabel()
+                            ->content(fn (Get $get): View => view('filament.pages.partials.import-trips-preview', [
+                                'preview' => $this->previewStartKm($get('file')),
+                                'newLabel' => 'Sẽ sửa',
+                                'columns' => [
+                                    'plate' => 'Biển số',
+                                    'owner' => 'Chủ xe',
+                                    'old_km' => 'Km đầu kỳ cũ',
+                                    'new_km' => 'Km đầu kỳ mới',
+                                    'difference' => 'Chênh lệch',
+                                    'current_km' => 'Km hiện tại',
+                                    'previous_over' => 'Km vượt kỳ trước',
+                                    'previous_fee' => 'Tiền vượt kỳ trước (đ)',
+                                ],
+                            ])),
+                    ]),
+            ])
+            ->modalSubmitAction(fn (Action $action): Action => $action
+                ->label(fn (): string => $this->importableKmCount > 0 ? "Lưu {$this->importableKmCount} xe" : 'Không có xe để lưu')
+                ->disabled(fn (): bool => $this->importableKmCount === 0))
+            ->action(function (array $data): void {
+                /** @var TemporaryUploadedFile $file */
+                $file = $data['file'];
+                $result = app(CycleStartKmImporter::class)->import($file->getRealPath(), $this->importCycleStart);
+                $this->checkpointSummary = null;
+                $hasErrors = $result['errors'] !== [];
+
+                Notification::make()
+                    ->title($hasErrors ? 'Chưa lưu: '.count($result['errors']).' lỗi' : "Đã cập nhật km đầu kỳ cho {$result['updated']} xe")
+                    // Nội dung có chữ lấy từ file nên phải escape: thông báo hiển thị HTML.
+                    ->body(collect($result['errors'])->take(20)->map(fn (string $line): string => e($line))->implode('<br>'))
+                    ->status($hasErrors ? 'danger' : 'success')
+                    ->send();
+            });
+    }
+
+    /**
+     * @return array{error: ?string, rows: list<array<string, mixed>>}|null null khi chưa chọn file
+     */
+    private function previewStartKm(mixed $file): ?array
+    {
+        $file = Arr::first(Arr::wrap($file));
+
+        return $file instanceof TemporaryUploadedFile
+            ? $this->startKmPreviews[$file->getFilename()] ??= app(CycleStartKmImporter::class)->preview($file->getRealPath())
+            : null;
+    }
+
+    /**
+     * File mẫu có sẵn biển số các xe tính KM over; km để trống vì ô nào điền thì được coi là số đã chốt.
+     */
+    private function downloadStartKmTemplate(): StreamedResponse
+    {
+        $rows = Vehicle::query()
+            ->orderBy('plate_number')
+            ->get()
+            ->filter(fn (Vehicle $vehicle): bool => $vehicle->tracksKmOver())
+            ->map(fn (Vehicle $vehicle): array => [$vehicle->plate_number, null]);
+
+        return app(SimpleTableExcelExporter::class)->download(
+            title: 'Km đầu kỳ đã chốt với kế toán',
+            headers: ['Biển số xe', 'Km đầu kỳ'],
+            rows: $rows,
+            filename: 'Mau-import-km-dau-ky.xlsx',
+        );
     }
 
     public function getSubheading(): ?string

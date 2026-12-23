@@ -30,7 +30,8 @@ class VehicleKmCycleRecorder
 
     /**
      * Ghi kỳ từ km đầu kỳ hiện có của xe (monthly_start_km) đến km cuối kỳ cho trước.
-     * Bỏ qua xe chưa có km đầu kỳ, hoặc kỳ đã chốt xong (km cuối kỳ đã lưu đúng bằng km đầu kỳ hiện tại của xe, tức job đã chuyển sang kỳ mới).
+     * Bỏ qua xe chưa có km đầu kỳ, hoặc kỳ đã chốt xong (bản lưu đã tới mốc 12:00 ngày 23 cuối kỳ).
+     * Không so km cuối với km đầu kỳ của xe: xe chưa chạy km nào lúc lưu tạm cũng bằng nhau, sẽ kẹt ở 0 km đến hết kỳ.
      */
     public function record(Vehicle $vehicle, float $endKm, Carbon $cycleStart, Carbon $cycleEnd): bool
     {
@@ -43,29 +44,18 @@ class VehicleKmCycleRecorder
             ->where('cycle_start', $cycleStart)
             ->first();
 
-        $startKm = (float) $vehicle->monthly_start_km;
-
-        if ($existing !== null && (float) $existing->end_km === $startKm) {
+        if ($existing !== null && $existing->cycle_end->gte($cycleStart->copy()->addMonthNoOverflow())) {
             return false;
         }
-
-        $kmRun = max(0.0, $endKm - $startKm);
-        $tracksKmOver = $vehicle->tracksKmOver();
-        $overKm = $tracksKmOver ? max(0.0, $kmRun - VehicleKmOverChartWidget::KM_LIMIT) : 0.0;
 
         ($existing ?? new VehicleKmCycle(['vehicle_id' => $vehicle->id]))->fill([
             'cycle_start' => $cycleStart,
             'cycle_end' => $cycleEnd,
-            'start_km' => $startKm,
-            'end_km' => $endKm,
-            'km_run' => $kmRun,
-            'tracks_km_over' => $tracksKmOver,
+            'tracks_km_over' => $vehicle->tracksKmOver(),
             'km_limit' => VehicleKmOverChartWidget::KM_LIMIT,
-            'over_km' => $overKm,
             'over_fee_per_km' => VehicleKmOverChartWidget::OVER_FEE_PER_KM,
-            'over_fee' => (int) round($overKm * VehicleKmOverChartWidget::OVER_FEE_PER_KM),
             'vehicle_owner' => $vehicle->owner,
-        ])->save();
+        ])->applyKm((float) $vehicle->monthly_start_km, $endKm)->save();
 
         return true;
     }

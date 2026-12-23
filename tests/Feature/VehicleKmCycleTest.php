@@ -138,3 +138,22 @@ it('replaces the stored cycle with the final numbers when the 23rd snapshot runs
         ->over_km->toEqual(800.0)
         ->cycle_end->toDateTimeString()->toBe('2026-11-23 12:00:00');
 });
+
+it('keeps updating a vehicle that had not moved when the running cycle was first stored', function (): void {
+    $this->artisan('vehicles:snapshot-monthly-km')->assertSuccessful();
+    $this->travelTo(Carbon::parse('2026-11-23 12:10:00'));
+    $this->artisan('vehicles:record-km-cycle')->assertSuccessful();
+
+    $cycle = fn (): VehicleKmCycle => VehicleKmCycle::where('vehicle_id', $this->leased->id)->where('cycle_start', '2026-11-23 12:00:00')->sole();
+    expect($cycle()->km_run)->toEqual(0.0);
+
+    $this->leased->refresh()->update(['current_mileage' => 13900]);
+    $this->travelTo(Carbon::parse('2026-11-24 12:10:00'));
+    $this->artisan('vehicles:record-km-cycle')->assertSuccessful();
+    expect($cycle()->km_run)->toEqual(400.0);
+
+    $this->leased->refresh()->update(['current_mileage' => 17000]);
+    $this->travelTo(Carbon::parse('2026-12-23 12:00:00'));
+    $this->artisan('vehicles:snapshot-monthly-km')->assertSuccessful();
+    expect($cycle())->km_run->toEqual(3500.0)->over_fee->toBe(5_000_000);
+});

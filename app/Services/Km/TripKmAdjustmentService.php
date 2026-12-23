@@ -10,6 +10,7 @@ use App\Enums\VehicleStatus;
 use App\Models\Trip;
 use App\Models\TripCheckpoint;
 use App\Models\TripKmReport;
+use App\Models\VehicleKmCycle;
 use App\Services\Notification\DriverNotificationService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -519,6 +520,11 @@ class TripKmAdjustmentService
         $cycleStart = now()->setDay(23)->setTime(12, 0);
         if (now()->lt($cycleStart)) {
             $cycleStart = $cycleStart->subMonthNoOverflow();
+        }
+
+        // Số đã chốt với kế toán thì giữ nguyên, không tự hạ theo km chuyến.
+        if (VehicleKmCycle::query()->where('vehicle_id', $vehicle->id)->where('cycle_start', $cycleStart)->whereNotNull('start_km_confirmed_at')->exists()) {
+            return;
         }
 
         $minKmAfterSnapshot = TripCheckpoint::where('trip_id', $trip->id)

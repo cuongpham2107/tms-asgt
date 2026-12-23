@@ -5,6 +5,7 @@ namespace Database\Seeders;
 use App\Console\Commands\AuditTripKmCommand;
 use App\Models\User;
 use App\Observers\TripObserver;
+use App\Services\Import\CycleStartKmImporter;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
 use Spatie\Permission\Models\Permission;
@@ -120,6 +121,11 @@ class RolePermissionMatrixSeeder extends Seeder
 
             if (in_array($roleName, [self::ROLE_DEPUTY_DIRECTOR, self::ROLE_DISPATCH_LEAD, self::ROLE_DISPATCH_STAFF], true)) {
                 $permissions[] = 'View:DispatchActionRequiredWidget';
+            }
+
+            // Km đầu kỳ quyết định tiền vượt nên chỉ hai vai trò này được import.
+            if (in_array($roleName, [self::ROLE_DEPUTY_DIRECTOR, self::ROLE_BILLING_LEAD], true)) {
+                $permissions[] = CycleStartKmImporter::PERMISSION;
             }
 
             // Điều phối xoá được đơn tạo nhầm; OrderPolicy::delete chỉ cho xoá đơn Nháp.
@@ -372,7 +378,7 @@ class RolePermissionMatrixSeeder extends Seeder
         return array_merge(
             static::defaultStaffPermissions(),
             static::operationsPermissions('Z'),
-            ['View:DispatchActionRequiredWidget'],
+            ['View:DispatchActionRequiredWidget', CycleStartKmImporter::PERMISSION],
             static::billingPermissions('Z'),
             static::managementPermissions('Z'),
             static::activityPermissions('Z'),

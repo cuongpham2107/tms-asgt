@@ -21,6 +21,7 @@ use App\Models\TripCheckpoint;
 use App\Models\TripKmReport;
 use App\Models\User;
 use App\Models\Vehicle;
+use App\Models\VehicleKmCycle;
 use App\Observers\TripObserver;
 use App\Services\Km\TripKmAdjustmentService;
 use Filament\Notifications\Notification;
@@ -1147,6 +1148,31 @@ test('resolving a report lowers monthly_start_km when the snapshot took a wrong 
     app(TripKmAdjustmentService::class)->resolveReport($report, 108000);
 
     expect((float) $this->vehicle->fresh()->monthly_start_km)->toBe(108000.0);
+});
+
+test('resolving a report keeps a monthly_start_km that was confirmed with accounting', function () {
+    $this->travelTo(now()->setDate(2026, 10, 23)->setTime(18, 49));
+    $this->vehicle->update(['current_mileage' => 108010, 'monthly_start_km' => 108010]);
+    $this->trip->update(['start_km' => 108010, 'started_at' => now()->setTime(13, 6)]);
+    $this->trip->checkpoints()->update(['km_reading' => 108010, 'occurred_at' => now()->setTime(13, 6)]);
+    VehicleKmCycle::factory()->create([
+        'vehicle_id' => $this->vehicle->id,
+        'cycle_start' => '2026-10-23 12:00:00',
+        'cycle_end' => '2026-10-23 12:10:00',
+    ])->forceFill(['start_km_confirmed_at' => now()])->save();
+
+    $report = TripKmReport::create([
+        'trip_id' => $this->trip->id,
+        'driver_id' => $this->driver->id,
+        'vehicle_id' => $this->vehicle->id,
+        'reported_km' => 108000,
+        'system_km' => 108010,
+        'status' => TripKmReportStatus::Pending,
+    ]);
+
+    app(TripKmAdjustmentService::class)->resolveReport($report, 108000);
+
+    expect((float) $this->vehicle->fresh()->monthly_start_km)->toBe(108010.0);
 });
 
 test('resolving a report keeps monthly_start_km when the corrected checkpoint is before the 23rd 12:00 cutoff', function () {
