@@ -719,7 +719,7 @@ test('operations KPI chart computes the 5 per-trip and per-day indicators and ho
         ->and($latest[2])->toBe(2.0)                                 // 4.000 kg / 2 chuyến có sản lượng / 1.000 = 2 tấn
         ->and($latest[3])->toBe(round(2 / 28, 2))                    // 2 đơn hàng ngoài đã chạy / 28 ngày
         ->and($latest[4])->toBe(100.0)                               // 100 km / 1 chuyến hàng xe nhà
-        ->and($latest[5])->toBe(0.004);                              // tổng 4.000 kg / 10^6
+        ->and($latest[5])->toBe(0.04);                               // tổng 4.000 kg / 10^5
 
     $widget->filters = ['period' => 'month', 'customer_id' => $customerA->id];
     $filtered = (fn (): array => $this->getData())->call($widget);
@@ -736,7 +736,7 @@ test('operations KPI chart computes the 5 per-trip and per-day indicators and ho
         ->assertStatus(200)
         ->assertSee('2h 0p/chuyến HHHK')
         ->assertSee('2,00 tấn/chuyến HHHK', false)
-        ->assertSee('0,004 nghìn tấn HHHK', false)
+        ->assertSee('0,04 trăm tấn HHHK', false)
         ->assertSee('Khách A')
         ->assertDontSeeHtml('wire:poll')
         ->set('filters.customer_id', $customerA->id)
