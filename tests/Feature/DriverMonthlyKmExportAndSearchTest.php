@@ -10,8 +10,10 @@ use App\Enums\VehicleOwnerType;
 use App\Enums\VehicleStatus;
 use App\Enums\VehicleType;
 use App\Filament\Widgets\DriverMonthlyKmTable;
+use App\Jobs\ExportDriverMonthlyKmExcelJob;
 use App\Models\Area;
 use App\Models\Customer;
+use App\Models\DatabaseNotification;
 use App\Models\DriverShift;
 use App\Models\Location;
 use App\Models\Order;
@@ -20,9 +22,13 @@ use App\Models\Trip;
 use App\Models\TripCheckpoint;
 use App\Models\User;
 use App\Models\Vehicle;
+use App\Services\Export\DriverMonthlyKmExcelExportService;
+use App\Services\Export\TripExcelBatchExportService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 
@@ -142,4 +148,79 @@ test('xuất Excel báo cáo tài xế đầy đủ 3 sheet và lọc chính xá
         ->and($statement->getCell('E3')->getValue())->toBe('20H01800')
         ->and($statement->getCell('F3')->getValue())->toBe('Nguyễn Văn Thiệu')
         ->and((string) $statement->getCell('A4')->getValue())->toContain('TỔNG · 1 dòng chuyến');
+});
+
+test('xuất Excel báo cáo tài xế tự đẩy vào hàng đợi khi vượt ngưỡng và gửi thông báo kèm link tải hợp lệ', function () {
+    Storage::fake(TripExcelBatchExportService::STORAGE_DISK);
+    Queue::fake();
+    config()->set('app.excel_export_sync_threshold', 1);
+
+    createDriverTripForExportTest($this, 'Nguyễn Văn Thiệu', 'NV001', '20H01800', 'ASG-301', '2026-11-17');
+    createDriverTripForExportTest($this, 'Ngô Quang Thiệu', 'NV002', '29E81529', 'ASG-302', '2026-11-17');
+
+    $widget = Livewire::test(DriverMonthlyKmTable::class)->instance();
+    $response = $widget->exportExcel('month', '2026-11-01', 'statement', '20H01800', null);
+
+    expect($response)->toBeNull();
+
+    $dispatchedJob = null;
+    Queue::assertPushed(ExportDriverMonthlyKmExcelJob::class, function (ExportDriverMonthlyKmExcelJob $job) use (&$dispatchedJob): bool {
+        $dispatchedJob = $job;
+
+        return $job->userId === $this->admin->id
+            && $job->period === 'month'
+            && $job->date === '2026-11-01'
+            && $job->tab === 'statement'
+            && $job->search === '20H01800'
+            && $job->driverId === null;
+    });
+
+    expect($dispatchedJob)->not->toBeNull();
+
+    $dispatchedJob->handle(app(DriverMonthlyKmExcelExportService::class));
+
+    $disk = Storage::disk(TripExcelBatchExportService::STORAGE_DISK);
+    expect($disk->exists(TripExcelBatchExportService::exportFilePath($dispatchedJob->exportId)))->toBeTrue()
+        ->and($disk->exists(TripExcelBatchExportService::exportMetaPath($dispatchedJob->exportId)))->toBeTrue();
+
+    $notification = DatabaseNotification::query()
+        ->where('notifiable_id', $this->admin->id)
+        ->latest('created_at')
+        ->first();
+
+    expect($notification)->not->toBeNull()
+        ->and($notification->data['title'] ?? null)->toBe('Xuất Excel hoàn tất');
+
+    $downloadUrl = $notification->data['actions'][0]['url'] ?? null;
+    expect($downloadUrl)->toBeString()->toContain($dispatchedJob->exportId);
+
+    $this->get($downloadUrl)
+        ->assertOk()
+        ->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+});
+
+test('loadStatementPage phân trang và lọc biển số, lái xe trực tiếp trên server', function () {
+    [$driverA] = createDriverTripForExportTest($this, 'Nguyễn Văn A', 'NV101', '20H01800', 'ASG-401', '2026-11-17');
+    createDriverTripForExportTest($this, 'Trần Văn B', 'NV102', '29E81529', 'ASG-402', '2026-11-18');
+
+    $widget = Livewire::test(DriverMonthlyKmTable::class)->instance();
+
+    $pageAll = $widget->loadStatementPage('month', '2026-11-01', 1, 25, '', null);
+    expect($pageAll['total'])->toBe(2)
+        ->and($pageAll['page'])->toBe(1)
+        ->and($pageAll['lastPage'])->toBe(1)
+        ->and($pageAll['rows'])->toHaveCount(2);
+
+    $byPlate = $widget->loadStatementPage('month', '2026-11-01', 1, 25, '20h-018.00', null);
+    expect($byPlate['total'])->toBe(1)
+        ->and($byPlate['rows'])->toHaveCount(1)
+        ->and($byPlate['rows'][0]['code'])->toBe('ASG-401');
+
+    $byDriver = $widget->loadStatementPage('month', '2026-11-01', 1, 25, '', $driverA->id);
+    expect($byDriver['total'])->toBe(1)
+        ->and($byDriver['rows'][0]['code'])->toBe('ASG-401');
+
+    $eval = $widget->loadEvaluation('month', '2026-11-01');
+    expect($eval['drivers'])->toBeArray()
+        ->and($eval['trips'])->toHaveCount(2);
 });

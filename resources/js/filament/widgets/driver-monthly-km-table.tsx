@@ -94,10 +94,20 @@ interface PageApi {
     openTripTimeline(tripId: number): Promise<unknown>
 }
 
+interface StatementPageResponse {
+    periodLabel: string
+    rows: StatementRow[]
+    total: number
+    page: number
+    lastPage: number
+    perPage: number
+}
+
 interface WidgetMethods {
     readonly $parent: PageApi
     loadReport(period: Period, date: string): Promise<Configuration>
-    loadDetails(period: Period, date: string): Promise<{ statement: StatementRow[]; evaluation: Evaluation }>
+    loadStatementPage(period: Period, date: string, page: number, perPage: number, search: string, driverId: number | null): Promise<StatementPageResponse>
+    loadEvaluation(period: Period, date: string): Promise<Evaluation>
     exportExcel(period: Period, date: string, tab: Tab, search: string, driverId: number | null): Promise<unknown>
 }
 
@@ -570,22 +580,21 @@ const SkeletonCard = ({ title, headers, rows = 20, className = '' }: { title: st
     </div>
 )
 
-const Statement = ({ rows, loading, error, periodLabel, perPage, onPerPage, onOpenTrip }: {
+const Statement = ({ rows, page, lastPage, total, initialLoading, refreshing, error, periodLabel, perPage, onPage, onPerPage, onOpenTrip }: {
     rows: StatementRow[]
-    loading: boolean
+    page: number
+    lastPage: number
+    total: number
+    initialLoading: boolean
+    refreshing: boolean
     error: string | null
     periodLabel: string
     perPage: number
+    onPage: (page: number) => void
     onPerPage: (perPage: number) => void
     onOpenTrip: (tripId: number) => void
 }) => {
-    const [page, setPage] = useState(1)
-    const lastPage = Math.max(1, Math.ceil(rows.length / perPage))
-    const current = Math.min(page, lastPage)
-    const offset = (current - 1) * perPage
-    const visible = rows.slice(offset, offset + perPage)
-
-    useEffect(() => setPage(1), [rows, perPage])
+    const offset = (page - 1) * perPage
 
     return (
         <>
@@ -610,18 +619,18 @@ const Statement = ({ rows, loading, error, periodLabel, perPage, onPerPage, onOp
                             </tr>
                         </thead>
 
-                        {loading ? (
+                        {initialLoading ? (
                             <SkeletonRows columns={STATEMENT_HEADERS.length} />
                         ) : (
-                        <tbody className="divide-y divide-gray-100 dark:divide-white/5">
-                            {visible.length === 0 && (
+                        <tbody className={`divide-y divide-gray-100 transition-opacity duration-150 dark:divide-white/5 ${refreshing ? 'pointer-events-none opacity-50' : ''}`}>
+                            {rows.length === 0 && (
                                 <tr>
                                     <td colSpan={STATEMENT_HEADERS.length} className={`px-3 py-8 text-center ${error ? 'text-rose-600' : 'text-gray-500'}`}>
-                                        {error ?? (loading ? 'Đang tải bảng kê…' : 'Không có chuyến hoàn thành nào trong kỳ.')}
+                                        {error ?? 'Không có chuyến hoàn thành nào trong kỳ.'}
                                     </td>
                                 </tr>
                             )}
-                            {visible.map((row, index) => (
+                            {rows.map((row, index) => (
                                 <tr key={row.key} onClick={() => onOpenTrip(row.tripId)} title="Bấm để xem hành trình chuyến" className={`dispatch-row cursor-pointer ${zebra(index)}`}>
                                     <td className={`${td} text-center text-gray-500`}>{offset + index + 1}</td>
                                     <td className={td}>{row.date ?? '—'}</td>
@@ -696,7 +705,7 @@ const Statement = ({ rows, loading, error, periodLabel, perPage, onPerPage, onOp
                 </div>
             </div>
 
-            {!loading && rows.length > 0 && <Pagination page={current} lastPage={lastPage} total={rows.length} perPage={perPage} onPage={setPage} onPerPage={onPerPage} />}
+            {!initialLoading && total > 0 && <Pagination page={page} lastPage={lastPage} total={total} perPage={perPage} onPage={onPage} onPerPage={onPerPage} />}
         </>
     )
 }
@@ -747,9 +756,9 @@ interface Evaluation {
     trips: EvaluationTrip[]
 }
 
-/** Dữ liệu của tab chỉ tải khi mở tab, tải lại khi đổi kỳ; dữ liệu kỳ cũ vẫn hiện (mờ) trong lúc chờ. */
-const usePeriodData = <T,>(enabled: boolean, periodKey: string, load: () => Promise<T>) => {
-    const [state, setState] = useState<{ key: string; data: T } | null>(null)
+/** Dữ liệu của tab chỉ tải khi mở tab, tải lại khi đổi kỳ; dữ liệu cũ vẫn giữ trên màn hình (mờ nhẹ) trong lúc chờ. */
+const usePeriodData = <T,>(enabled: boolean, periodKey: string, load: () => Promise<T>, initialState: { key: string; data: T } | null = null) => {
+    const [state, setState] = useState<{ key: string; data: T } | null>(initialState)
     const [error, setError] = useState<string | null>(null)
     const isStale = state?.key !== periodKey
 
@@ -769,7 +778,15 @@ const usePeriodData = <T,>(enabled: boolean, periodKey: string, load: () => Prom
         // eslint-disable-next-line react-hooks/exhaustive-deps -- load đổi mỗi lần render, periodKey đã đại diện cho nó
     }, [enabled, isStale, periodKey])
 
-    return { data: state?.data ?? null, loading: isStale && error === null, error }
+    const loading = enabled && isStale && error === null
+
+    return {
+        data: state?.data ?? null,
+        loading,
+        initialLoading: loading && state === null,
+        refreshing: loading && state !== null,
+        error,
+    }
 }
 
 /** Ngưỡng tô màu độ lệch so với chuẩn tuyến (%). */
@@ -1064,6 +1081,50 @@ const shiftDate = (period: Period, date: string, step: number): string => {
     return isoDate(new Date(year, month - 1, day + step * (period === 'week' ? 7 : 1)))
 }
 
+const computePeriodMeta = (period: Period, date: string): { period: Period; date: string; periodLabel: string; isCurrent: boolean; hasNext: boolean } => {
+    const [year, month, day] = date.split('-').map(Number)
+    const nowShift = today()
+    const [ny, nm, nd] = nowShift.split('-').map(Number)
+    const todayDate = new Date(ny, nm - 1, nd)
+
+    if (period === 'today') {
+        const current = new Date(year, month - 1, day)
+
+        return {
+            period,
+            date,
+            periodLabel: `Ngày ${pad(day)}/${pad(month)}/${year}`,
+            isCurrent: date === nowShift,
+            hasNext: current.getTime() < todayDate.getTime(),
+        }
+    }
+
+    if (period === 'week') {
+        const anchor = new Date(year, month - 1, day)
+        const dow = (anchor.getDay() + 6) % 7
+        const from = new Date(year, month - 1, day - dow)
+        const to = new Date(from.getFullYear(), from.getMonth(), from.getDate() + 6)
+
+        return {
+            period,
+            date,
+            periodLabel: `Tuần ${pad(from.getDate())}/${pad(from.getMonth() + 1)} – ${pad(to.getDate())}/${pad(to.getMonth() + 1)}/${to.getFullYear()}`,
+            isCurrent: todayDate.getTime() >= from.getTime() && todayDate.getTime() <= to.getTime(),
+            hasNext: to.getTime() < todayDate.getTime(),
+        }
+    }
+
+    const endOfMonth = new Date(year, month, 0)
+
+    return {
+        period: 'month',
+        date,
+        periodLabel: `Tháng ${pad(month)}/${year}`,
+        isCurrent: year === ny && month === nm,
+        hasNext: endOfMonth.getTime() < todayDate.getTime(),
+    }
+}
+
 /** 24 tháng gần nhất, như ô "Chọn tháng" cũ. */
 const recentMonths = (): { value: string; label: string }[] => {
     const now = new Date()
@@ -1155,63 +1216,70 @@ const PeriodBar = ({ report, onChange }: { report: Configuration; onChange: (per
 
 const DriverReport = ({ configuration, wire }: { configuration: Configuration; wire: Wire }) => {
     const initial = useMemo(readUrlState, [])
-    const [report, setReport] = useState<Configuration>(configuration)
-    // Lần đầu chưa có số liệu: coi như đang đổi sang kỳ trên URL để hiện skeleton và gọi loadReport().
-    const [pending, setPending] = useState<{ period: Period; date: string } | null>(
-        configuration.loaded === false ? { period: configuration.period, date: configuration.date } : null,
-    )
-    const [reportError, setReportError] = useState<string | null>(null)
+    const [selectedPeriod, setSelectedPeriod] = useState<{ period: Period; date: string }>({
+        period: configuration.period,
+        date: configuration.date,
+    })
+    const [exportError, setExportError] = useState<string | null>(null)
     const [tab, setTab] = useState<Tab>(initial.tab)
     const [search, setSearch] = useState(initial.search)
     const [driverId, setDriverId] = useState<number | null>(initial.driverId)
     const [perPage, setPerPage] = useState(initial.perPage)
+    const [statementPage, setStatementPage] = useState(1)
+    const [debouncedSearch, setDebouncedSearch] = useState(initial.search)
     const [exporting, setExporting] = useState(false)
     const deferredSearch = useDeferredValue(search)
     const needle = normalize(deferredSearch.trim())
     const plateNeedle = normalizePlate(deferredSearch.trim())
-    const periodKey = `${report.period}|${report.date}`
+    const activePeriodKey = `${selectedPeriod.period}|${selectedPeriod.date}`
+    const periodMeta = useMemo(() => computePeriodMeta(selectedPeriod.period, selectedPeriod.date), [selectedPeriod.period, selectedPeriod.date])
+
+    useEffect(() => {
+        const timer = window.setTimeout(() => {
+            setDebouncedSearch(search.trim())
+            setStatementPage(1)
+        }, 250)
+
+        return () => window.clearTimeout(timer)
+    }, [search])
 
     useEffect(
-        () => writeUrlState({ period: report.period, date: report.date, tab: tab === 'summary' ? null : tab, search, driverId, perPage: perPage === PER_PAGE_OPTIONS[0] ? null : perPage }),
-        [report.period, report.date, tab, search, driverId, perPage],
+        () => writeUrlState({ period: selectedPeriod.period, date: selectedPeriod.date, tab: tab === 'summary' ? null : tab, search, driverId, perPage: perPage === PER_PAGE_OPTIONS[0] ? null : perPage }),
+        [selectedPeriod.period, selectedPeriod.date, tab, search, driverId, perPage],
     )
 
-    // Đổi kỳ: chỉ tải số liệu kỳ mới, bảng kỳ cũ vẫn hiện (mờ) đến khi có dữ liệu; bấm liên tiếp thì lấy lần cuối.
-    useEffect(() => {
-        if (pending === null) {
-            return
-        }
-        let cancelled = false
-        setReportError(null)
-        wire.loadReport(pending.period, pending.date)
-            .then((next) => {
-                if (!cancelled) {
-                    setReport(next)
-                    setPending(null)
-                }
-            })
-            .catch(() => {
-                if (!cancelled) {
-                    setReportError('Không tải được số liệu kỳ này, vui lòng thử lại.')
-                    setPending(null)
-                }
-            })
-
-        return () => {
-            cancelled = true
-        }
-    }, [pending, wire])
-
     const changePeriod = (period: Period, date: string) => {
-        if (period !== report.period || date !== report.date) {
-            setPending({ period, date })
+        if (period !== selectedPeriod.period || date !== selectedPeriod.date) {
+            setStatementPage(1)
+            setSelectedPeriod({ period, date })
         }
     }
 
-    // Bảng kê + đánh giá tải chung một lần, ngầm ngay khi có số liệu tổng hợp (không đợi bấm tab).
-    const details = usePeriodData(pending === null, periodKey, () => wire.loadDetails(report.period, report.date))
-    const statement = { data: details.data?.statement ?? null, loading: details.loading, error: details.error }
-    const evaluation = { data: details.data?.evaluation ?? null, loading: details.loading, error: details.error }
+    const handlePerPage = (nextPerPage: number) => {
+        setPerPage(nextPerPage)
+        setStatementPage(1)
+    }
+
+    // Mỗi tab tự tải đúng dữ liệu của mình — ở Bảng kê chuyến KHÔNG gọi loadReport (tránh nghẽn Livewire 2,6s).
+    const initialSummary = configuration.loaded === true ? { key: `${configuration.period}|${configuration.date}`, data: configuration } : null
+    const summary = usePeriodData(
+        tab === 'summary',
+        activePeriodKey,
+        () => wire.loadReport(selectedPeriod.period, selectedPeriod.date),
+        initialSummary,
+    )
+    const report = summary.data ?? configuration
+
+    // Bảng kê chuyến phân trang trực tiếp ở server (chỉ tải trang đang xem ~0,1-0,26s, không nháy skeleton khi đổi trang).
+    const statementKey = `${activePeriodKey}|${statementPage}|${perPage}|${debouncedSearch}|${driverId ?? ''}`
+    const statement = usePeriodData(tab === 'statement', statementKey, () =>
+        wire.loadStatementPage(selectedPeriod.period, selectedPeriod.date, statementPage, perPage, debouncedSearch, driverId),
+    )
+
+    // Đánh giá tài xế (quét GPS) chỉ tải khi người dùng thực sự mở tab Đánh giá.
+    const evaluation = usePeriodData(tab === 'evaluation', activePeriodKey, () =>
+        wire.loadEvaluation(selectedPeriod.period, selectedPeriod.date),
+    )
 
     const driverCodes = useMemo(() => new Map(report.drivers.map((driver) => [driver.id, driver.code])), [report.drivers])
     const platesByDriverId = useMemo(() => {
@@ -1228,16 +1296,9 @@ const DriverReport = ({ configuration, wire }: { configuration: Configuration; w
             }
         }
         report.trips.forEach((trip) => push(trip.driverId, trip.plate))
-        ;(statement.data ?? []).forEach((row) => {
-            if (!row.plate) {
-                return
-            }
-            const ids = Array.isArray(row.driverIds) && row.driverIds.length > 0 ? row.driverIds : row.driverId !== null ? [row.driverId] : []
-            ids.forEach((id) => push(id, row.plate))
-        })
 
         return map
-    }, [report.trips, statement.data])
+    }, [report.trips])
 
     const matchesDriverSearch = useMemo(
         () => (id: number, name: string, code: string | null | undefined) => {
@@ -1272,25 +1333,6 @@ const DriverReport = ({ configuration, wire }: { configuration: Configuration; w
 
         return driverTrips.filter((trip) => trip.plate !== null && normalizePlate(trip.plate).includes(plateNeedle))
     }, [report.trips, driverId, selectedDriver, needle, plateNeedle])
-    const statementRows = useMemo(() => {
-        const rows = statement.data ?? []
-
-        return rows.filter((row) => {
-            if (driverId !== null && !(row.driverId === driverId || (Array.isArray(row.driverIds) && row.driverIds.includes(driverId)))) {
-                return false
-            }
-            if (needle === '') {
-                return true
-            }
-            const ids = Array.isArray(row.driverIds) && row.driverIds.length > 0 ? row.driverIds : row.driverId !== null ? [row.driverId] : []
-            const codesText = ids.map((id) => driverCodes.get(id) ?? '').join(' ')
-            if (normalize(`${row.driver} ${row.code} ${codesText}`).includes(needle)) {
-                return true
-            }
-
-            return row.plate !== null && plateNeedle !== '' && normalizePlate(row.plate).includes(plateNeedle)
-        })
-    }, [statement.data, driverId, needle, plateNeedle, driverCodes])
     const evaluationDrivers = useMemo(() => {
         const rows = evaluation.data?.drivers ?? []
 
@@ -1300,38 +1342,47 @@ const DriverReport = ({ configuration, wire }: { configuration: Configuration; w
     const selectedEvaluationTrips = useMemo(() => (evaluation.data?.trips ?? []).filter((trip) => trip.driverId === driverId), [evaluation.data, driverId])
 
     const handleExportExcel = async () => {
-        if (exporting || pending !== null) {
+        if (exporting) {
             return
         }
         setExporting(true)
-        setReportError(null)
+        setExportError(null)
         try {
-            await wire.exportExcel(report.period, report.date, tab, search.trim(), driverId)
+            await wire.exportExcel(selectedPeriod.period, selectedPeriod.date, tab, search.trim(), driverId)
         } catch {
-            setReportError('Không thể xuất file Excel, vui lòng thử lại.')
+            setExportError('Không thể xuất file Excel, vui lòng thử lại.')
         } finally {
             setExporting(false)
         }
     }
 
-    const toggleDriver = (id: number) => setDriverId((current) => (current === id ? null : id))
+    const toggleDriver = (id: number) => {
+        setStatementPage(1)
+        setDriverId((current) => (current === id ? null : id))
+    }
+    const clearDriver = () => {
+        setStatementPage(1)
+        setDriverId(null)
+    }
     // Mở popup ngay (skeleton trong popup) rồi mới gọi server lấy nội dung hành trình.
     const openTrip = (tripId: number) => {
         window.dispatchEvent(new CustomEvent('open-modal', { detail: { id: 'driver-trip-timeline' } }))
         void wire.$parent.openTripTimeline(tripId)
     }
-    const isLoading = pending !== null
+    const activePeriodLabel = periodMeta.periodLabel
+    const bannerError = exportError ?? (tab === 'summary' ? summary.error : null)
+    const isTabBusy = (tab === 'summary' && summary.loading) || (tab === 'statement' && statement.loading) || (tab === 'evaluation' && evaluation.loading)
 
     return (
         <div className="w-full space-y-3">
-            {isLoading && <div className="fixed inset-x-0 top-0 z-50 h-0.5 animate-pulse bg-primary-500" />}
+            {isTabBusy && <div className="fixed inset-x-0 top-0 z-50 h-0.5 animate-pulse bg-primary-500" />}
 
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-sm text-gray-600 dark:text-gray-400">
-                    <span className="font-semibold text-gray-900 dark:text-white">{report.periodLabel}</span> · tính theo thời gian hoàn thành chuyến (từ 08:00 đầu kỳ đến 08:00 cuối kỳ).
-                    {reportError && <span className="ms-2 font-medium text-rose-600 dark:text-rose-400">{reportError}</span>}
+                    <span className="font-semibold text-gray-900 dark:text-white">{activePeriodLabel}</span> · tính theo thời gian hoàn thành chuyến (từ 08:00 đầu kỳ đến 08:00 cuối kỳ).
+                    {bannerError && <span className="ms-2 font-medium text-rose-600 dark:text-rose-400">{bannerError}</span>}
                 </p>
-                <PeriodBar report={report} onChange={changePeriod} />
+                <PeriodBar report={{ ...report, ...periodMeta }} onChange={changePeriod} />
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1350,7 +1401,7 @@ const DriverReport = ({ configuration, wire }: { configuration: Configuration; w
                     <button
                         type="button"
                         className="fi-btn fi-size-md fi-color fi-color-success fi-bg-color-600 hover:fi-bg-color-500 dark:fi-bg-color-600 dark:hover:fi-bg-color-500 fi-text-color-0 hover:fi-text-color-0 dark:fi-text-color-0 dark:hover:fi-text-color-0"
-                        disabled={isLoading || exporting}
+                        disabled={exporting}
                         onClick={handleExportExcel}
                         title="Xuất file Excel theo kỳ và bộ lọc đang xem"
                     >
@@ -1360,7 +1411,7 @@ const DriverReport = ({ configuration, wire }: { configuration: Configuration; w
                 </div>
             </div>
 
-            <div className="space-y-3" aria-busy={isLoading || details.loading}>
+            <div className="space-y-3" aria-busy={isTabBusy}>
                 {tab === 'evaluation' ? (
                     <>
                         <p className="text-xs text-gray-500 dark:text-gray-400">
@@ -1373,22 +1424,22 @@ const DriverReport = ({ configuration, wire }: { configuration: Configuration; w
                         <div className="grid grid-cols-1 items-start gap-3 xl:grid-cols-5">
                             {evaluation.error && evaluation.data === null ? (
                                 <div className={`${card} px-3 py-8 text-center text-rose-600 xl:col-span-5`}>{evaluation.error}</div>
-                            ) : isLoading || evaluation.loading || evaluation.data === null ? (
+                            ) : evaluation.initialLoading || evaluation.data === null ? (
                                 <>
-                                    <SkeletonCard title={`Đánh giá lái xe · ${report.periodLabel}`} headers={['Tên lái xe', 'Mã NV', 'Chuyến', 'Cần KT', 'TB / chuyến', 'Lệch chuẩn', 'TB / chuyến', 'Lệch chuẩn']} className="xl:col-span-3" />
+                                    <SkeletonCard title={`Đánh giá lái xe · ${activePeriodLabel}`} headers={['Tên lái xe', 'Mã NV', 'Chuyến', 'Cần KT', 'TB / chuyến', 'Lệch chuẩn', 'TB / chuyến', 'Lệch chuẩn']} className="xl:col-span-3" />
                                     <SkeletonCard title="Chi tiết chuyến" headers={['Ngày', 'Mã đơn', 'Tuyến', 'Hoàn thành', 'Chờ (đóng + hạ)']} rows={12} className="xl:col-span-2" />
                                 </>
                             ) : (
-                                <>
-                                    <EvaluationTable drivers={evaluationDrivers} codes={driverCodes} periodLabel={report.periodLabel} selectedId={driverId} onSelect={toggleDriver} />
-                                    <EvaluationTrips driver={selectedEvaluationDriver} trips={selectedEvaluationTrips} periodLabel={report.periodLabel} onClose={() => setDriverId(null)} onOpenTrip={openTrip} />
-                                </>
+                                <div className={`col-span-full grid grid-cols-1 items-start gap-3 transition-opacity duration-150 xl:grid-cols-5 ${evaluation.refreshing ? 'pointer-events-none opacity-50' : ''}`}>
+                                    <EvaluationTable drivers={evaluationDrivers} codes={driverCodes} periodLabel={activePeriodLabel} selectedId={driverId} onSelect={toggleDriver} />
+                                    <EvaluationTrips driver={selectedEvaluationDriver} trips={selectedEvaluationTrips} periodLabel={activePeriodLabel} onClose={clearDriver} onOpenTrip={openTrip} />
+                                </div>
                             )}
                         </div>
                     </>
                 ) : tab === 'summary' ? (
-                    <div className="grid grid-cols-1 items-start gap-3 xl:grid-cols-5">
-                        {isLoading ? (
+                    <div className={`grid grid-cols-1 items-start gap-3 transition-opacity duration-150 xl:grid-cols-5 ${summary.refreshing ? 'pointer-events-none opacity-50' : ''}`}>
+                        {summary.initialLoading || summary.data === null ? (
                             <>
                                 <SkeletonCard title="Thống kê chuyến & km lái xe" headers={['Điểm trực', 'Tên lái xe', 'Mã NV', 'Chuyến', 'Chuyến KH', 'Km CH', 'Km KH', 'Tổng km', '% có hàng']} className="xl:col-span-3" />
                                 <SkeletonCard title="Chi tiết chuyến" headers={['Ngày', 'Mã đơn', 'BSX', 'Km CH', 'Km KH', 'Tổng']} rows={12} className="xl:col-span-2" />
@@ -1400,11 +1451,11 @@ const DriverReport = ({ configuration, wire }: { configuration: Configuration; w
                             totals={report.totals}
                             totalDrivers={report.drivers.length}
                             activeDrivers={report.drivers.filter((driver) => driver.trips > 0).length}
-                            periodLabel={report.periodLabel}
+                            periodLabel={activePeriodLabel}
                             selectedId={driverId}
                             onSelect={toggleDriver}
                         />
-                        <DriverTrips driver={selectedDriver} trips={selectedTrips} periodLabel={report.periodLabel} onClose={() => setDriverId(null)} onOpenTrip={openTrip} />
+                        <DriverTrips driver={selectedDriver} trips={selectedTrips} periodLabel={activePeriodLabel} onClose={clearDriver} onOpenTrip={openTrip} />
                         </>
                         )}
                     </div>
@@ -1414,18 +1465,23 @@ const DriverReport = ({ configuration, wire }: { configuration: Configuration; w
                             <div className="flex items-center gap-2 text-sm">
                                 <span className="text-gray-600 dark:text-gray-400">Đang xem lái xe:</span>
                                 <Badge tone="primary">{selectedDriver.name}</Badge>
-                                <button type="button" className="text-sm font-semibold text-gray-600 hover:underline dark:text-gray-300" onClick={() => setDriverId(null)}>
+                                <button type="button" className="text-sm font-semibold text-gray-600 hover:underline dark:text-gray-300" onClick={clearDriver}>
                                     Xem tất cả
                                 </button>
                             </div>
                         )}
                         <Statement
-                            rows={statementRows}
-                            loading={isLoading || statement.loading}
+                            rows={statement.data?.rows ?? []}
+                            page={statement.data?.page ?? statementPage}
+                            lastPage={statement.data?.lastPage ?? 1}
+                            total={statement.data?.total ?? 0}
+                            initialLoading={statement.initialLoading}
+                            refreshing={statement.refreshing}
                             error={statement.error}
-                            periodLabel={report.periodLabel}
+                            periodLabel={activePeriodLabel}
                             perPage={perPage}
-                            onPerPage={setPerPage}
+                            onPage={setStatementPage}
+                            onPerPage={handlePerPage}
                             onOpenTrip={openTrip}
                         />
                     </>

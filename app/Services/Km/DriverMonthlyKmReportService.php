@@ -196,18 +196,82 @@ class DriverMonthlyKmReportService
      */
     public function statementRows(Carbon $from, Carbon $to, ?int $driverId = null): Collection
     {
-        $trips = Trip::query()
-            ->with([
-                'vehicle',
-                'driver',
-                'orders.customer',
-                'orders.area',
-                'orders.pickupLocation',
-                'orders.deliveryPoints.location',
-                'checkpoints:id,trip_id,order_id,delivery_point_id,checkpoint_type,occurred_at,adjusted_at,gps_lat,gps_lng',
-                'startLocation.area',
-                'endLocation.area',
-            ])
+        $trips = $this->statementBaseQuery($from, $to, $driverId)
+            ->with(self::statementTripRelations())
+            ->orderByRaw('COALESCE(completed_at, started_at, created_at) asc')
+            ->get();
+
+        $stopsByVehicle = $this->extractVehicleStops($trips, $from, $to);
+
+        return $this->buildStatementRowsForTrips($trips, $stopsByVehicle);
+    }
+
+    /**
+     * Phân trang bảng kê chuyến trực tiếp ở server (chỉ nạp đúng 1 trang chuyến, không quét GPS).
+     *
+     * @return array{rows: Collection<int, array<string, mixed>>, total: int, page: int, last_page: int, per_page: int}
+     */
+    public function statementPage(
+        Carbon $from,
+        Carbon $to,
+        int $page = 1,
+        int $perPage = 25,
+        ?int $driverId = null,
+        string $search = '',
+    ): array {
+        $perPage = in_array($perPage, [25, 50, 100], true) ? $perPage : 25;
+
+        $query = $this->statementBaseQuery($from, $to, $driverId, $search);
+        $total = (clone $query)->count();
+        $lastPage = max(1, (int) ceil($total / $perPage));
+        $currentPage = min(max(1, $page), $lastPage);
+
+        if ($total === 0) {
+            return [
+                'rows' => collect(),
+                'total' => 0,
+                'page' => 1,
+                'last_page' => 1,
+                'per_page' => $perPage,
+            ];
+        }
+
+        $trips = $query
+            ->with(self::statementTripRelations())
+            ->orderByRaw('COALESCE(completed_at, started_at, created_at) asc')
+            ->forPage($currentPage, $perPage)
+            ->get();
+
+        return [
+            'rows' => $this->buildStatementRowsForTrips($trips, null),
+            'total' => $total,
+            'page' => $currentPage,
+            'last_page' => $lastPage,
+            'per_page' => $perPage,
+        ];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function statementTripRelations(): array
+    {
+        return [
+            'vehicle',
+            'driver',
+            'orders.customer',
+            'orders.area',
+            'orders.pickupLocation',
+            'orders.deliveryPoints.location',
+            'checkpoints:id,trip_id,order_id,delivery_point_id,checkpoint_type,occurred_at,adjusted_at,gps_lat,gps_lng',
+            'startLocation.area',
+            'endLocation.area',
+        ];
+    }
+
+    private function statementBaseQuery(Carbon $from, Carbon $to, ?int $driverId = null, string $search = ''): Builder
+    {
+        $query = Trip::query()
             ->where('status', TripStatus::Completed)
             ->when($driverId !== null, fn (Builder $q): Builder => $q->where(function (Builder $sub) use ($driverId): void {
                 $sub->where('driver_id', $driverId)
@@ -215,14 +279,54 @@ class DriverMonthlyKmReportService
                         ->where('from_driver_id', $driverId)
                         ->orWhere('to_driver_id', $driverId));
             }))
-            ->tap(fn (Builder $q): Builder => self::applyCompletionWindow($q, $from, $to))
-            ->orderByRaw('COALESCE(completed_at, started_at, created_at) asc')
-            ->get();
+            ->tap(fn (Builder $q): Builder => self::applyCompletionWindow($q, $from, $to));
+
+        $needle = mb_strtolower(trim($search));
+        if ($needle !== '') {
+            $escaped = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $needle);
+            $like = "%{$escaped}%";
+            $plateNeedle = preg_replace('/[\s.\-]+/u', '', $needle) ?? $needle;
+            $plateLike = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $plateNeedle).'%';
+
+            $query->where(function (Builder $q) use ($like, $plateNeedle, $plateLike): void {
+                $q->whereRaw('LOWER(trips.trip_code) LIKE ?', [$like])
+                    ->orWhereHas('driver', fn (Builder $dq): Builder => $dq
+                        ->whereRaw('LOWER(name) LIKE ?', [$like])
+                        ->orWhereRaw("LOWER(COALESCE(employee_code, '')) LIKE ?", [$like]))
+                    ->orWhereHas('driverSwaps', fn (Builder $sq): Builder => $sq
+                        ->whereHas('fromDriver', fn (Builder $fdq): Builder => $fdq
+                            ->whereRaw('LOWER(name) LIKE ?', [$like])
+                            ->orWhereRaw("LOWER(COALESCE(employee_code, '')) LIKE ?", [$like]))
+                        ->orWhereHas('toDriver', fn (Builder $tdq): Builder => $tdq
+                            ->whereRaw('LOWER(name) LIKE ?', [$like])
+                            ->orWhereRaw("LOWER(COALESCE(employee_code, '')) LIKE ?", [$like])))
+                    ->orWhereHas('orders', fn (Builder $oq): Builder => $oq
+                        ->whereRaw('LOWER(order_code) LIKE ?', [$like]));
+
+                if ($plateNeedle !== '') {
+                    $q->orWhereHas('vehicle', fn (Builder $vq): Builder => $vq
+                        ->whereRaw("REPLACE(REPLACE(REPLACE(LOWER(COALESCE(plate_number, '')), ' ', ''), '.', ''), '-', '') LIKE ?", [$plateLike]));
+                }
+            });
+        }
+
+        return $query;
+    }
+
+    /**
+     * @param  Collection<int, Trip>  $trips
+     * @param  array<int, list<array{start: int, end: int, lat: float, lng: float}>>|null  $stopsByVehicle
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function buildStatementRowsForTrips(Collection $trips, ?array $stopsByVehicle): Collection
+    {
+        if ($trips->isEmpty()) {
+            return collect();
+        }
 
         $this->hydrateTripOrderCheckpointsInMemory($trips);
 
         $tripsById = $trips->keyBy('id');
-        $stopsByVehicle = $this->extractVehicleStops($trips, $from, $to);
 
         return app(TripExcelExportService::class)->getTripSummaryRows($trips, withDriverSplits: true)
             ->map(function (array $row) use ($tripsById, $stopsByVehicle): array {
@@ -240,8 +344,8 @@ class DriverMonthlyKmReportService
                 $tripStartedAt = $cpStarted?->effectiveOccurredAt() ?? $trip->started_at;
                 $tripEndedAt = $cpEnd?->effectiveOccurredAt() ?? $trip->completed_at;
                 $order = $row['order_id'] !== null ? $trip->orders->firstWhere('id', $row['order_id']) : null;
-                $vehicleStops = $trip->vehicle_id !== null ? ($stopsByVehicle[$trip->vehicle_id] ?? []) : [];
-                $gpsMetrics = $order !== null
+                $vehicleStops = ($stopsByVehicle !== null && $trip->vehicle_id !== null) ? ($stopsByVehicle[$trip->vehicle_id] ?? []) : [];
+                $gpsMetrics = ($stopsByVehicle !== null && $order !== null)
                     ? $this->matchOrderGpsStops($trip, $order, $row, $tripStartedAt, $tripEndedAt, $vehicleStops)
                     : ['gps_time_a' => null, 'gps_time_b' => null, 'gps_time_c' => null, 'gps_time_d' => null, 'gps_loading' => null, 'gps_unloading' => null];
 

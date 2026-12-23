@@ -5,14 +5,20 @@ namespace App\Filament\Widgets;
 use App\Enums\OnDutyLocation;
 use App\Enums\TripStatus;
 use App\Filament\Pages\DriverMonthlyKmReport;
+use App\Jobs\ExportDriverMonthlyKmExcelJob;
+use App\Models\Trip;
+use App\Models\User;
 use App\Services\Export\DriverMonthlyKmExcelExportService;
+use App\Services\Export\TripExcelBatchExportService;
 use App\Services\Export\TripExcelExportService;
 use App\Services\Km\DriverMonthlyKmReportService;
 use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
 use Carbon\Carbon;
 use Filament\Widgets\Concerns\HasJsRenderer;
 use Filament\Widgets\Widget;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Vite;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Renderless;
@@ -64,9 +70,12 @@ class DriverMonthlyKmTable extends Widget
 
         return [
             'loaded' => true,
-            ...$this->report($period, $date),
+            ...self::buildReportData($period, $date),
         ];
     }
+
+    /** Giây giữ số liệu Tổng hợp km trong cache theo khoảng thời gian để chuyển tab/kỳ mượt hơn. */
+    private const REPORT_CACHE_SECONDS = 120;
 
     /**
      * Số liệu tổng hợp của một kỳ khác; React giữ bảng cũ (mờ) trong lúc chờ.
@@ -76,13 +85,29 @@ class DriverMonthlyKmTable extends Widget
     #[Renderless]
     public function loadReport(string $period, string $date): array
     {
-        return $this->report(DriverMonthlyKmReport::normalizePeriod($period), DriverMonthlyKmReport::normalizeDate($date));
+        $normalizedPeriod = DriverMonthlyKmReport::normalizePeriod($period);
+        $normalizedDate = DriverMonthlyKmReport::normalizeDate($date);
+        [$from, $to] = DriverMonthlyKmReport::rangeFor($normalizedPeriod, $normalizedDate);
+
+        $cacheKey = 'driver-monthly-km:report:'.$from->toDateTimeString().':'.$to->toDateTimeString();
+
+        /** @var array<string, mixed> $cached */
+        $cached = Cache::remember(
+            $cacheKey,
+            self::REPORT_CACHE_SECONDS,
+            static fn (): array => self::buildReportData($normalizedPeriod, $normalizedDate),
+        );
+
+        return [
+            ...$cached,
+            ...self::buildPeriodMeta($normalizedPeriod, $normalizedDate),
+        ];
     }
 
     /**
      * @return array<string, mixed>
      */
-    private function report(string $period, string $date): array
+    public static function buildReportData(string $period, string $date): array
     {
         [$from, $to] = DriverMonthlyKmReport::rangeFor($period, $date);
         $service = app(DriverMonthlyKmReportService::class);
@@ -107,7 +132,7 @@ class DriverMonthlyKmTable extends Widget
             ->all();
 
         return [
-            ...$this->periodMeta($period, $date),
+            ...self::buildPeriodMeta($period, $date),
             'drivers' => $drivers,
             'trips' => $lines
                 ->map(fn (array $line): array => [
@@ -145,6 +170,14 @@ class DriverMonthlyKmTable extends Widget
      */
     private function periodMeta(string $period, string $date): array
     {
+        return self::buildPeriodMeta($period, $date);
+    }
+
+    /**
+     * @return array{period: string, date: string, periodLabel: string, isCurrent: bool, hasNext: bool}
+     */
+    private static function buildPeriodMeta(string $period, string $date): array
+    {
         [$from, $to] = DriverMonthlyKmReport::rangeFor($period, $date);
 
         return [
@@ -157,8 +190,60 @@ class DriverMonthlyKmTable extends Widget
     }
 
     /**
-     * Bảng kê chuyến và đánh giá tài xế của kỳ trong một lần tải (cùng nguồn statementRows, chỉ tính một lần).
-     * React tải trước ngầm ngay sau khi có số liệu tổng hợp nên mở tab thường đã có sẵn dữ liệu.
+     * Bảng kê chuyến phân trang trực tiếp trên server (chỉ nạp đúng 1 trang, không quét GPS).
+     *
+     * @return array{periodLabel: string, rows: list<array<string, mixed>>, total: int, page: int, lastPage: int, perPage: int}
+     */
+    #[Renderless]
+    public function loadStatementPage(
+        string $period,
+        string $date,
+        int $page = 1,
+        int $perPage = 25,
+        string $search = '',
+        ?int $driverId = null,
+    ): array {
+        $normalizedPeriod = DriverMonthlyKmReport::normalizePeriod($period);
+        $normalizedDate = DriverMonthlyKmReport::normalizeDate($date);
+        [$from, $to] = DriverMonthlyKmReport::rangeFor($normalizedPeriod, $normalizedDate);
+
+        $result = app(DriverMonthlyKmReportService::class)->statementPage(
+            from: $from,
+            to: $to,
+            page: $page,
+            perPage: $perPage,
+            driverId: $driverId,
+            search: $search,
+        );
+
+        return [
+            'periodLabel' => DriverMonthlyKmReport::labelFor($normalizedPeriod, $normalizedDate),
+            'rows' => self::buildStatementPayload($result['rows']),
+            'total' => $result['total'],
+            'page' => $result['page'],
+            'lastPage' => $result['last_page'],
+            'perPage' => $result['per_page'],
+        ];
+    }
+
+    /**
+     * Đánh giá tài xế theo kỳ (chỉ tải khi người dùng mở tab Đánh giá).
+     *
+     * @return array{drivers: list<array<string, mixed>>, trips: list<array<string, mixed>>}
+     */
+    #[Renderless]
+    public function loadEvaluation(string $period, string $date): array
+    {
+        $normalizedPeriod = DriverMonthlyKmReport::normalizePeriod($period);
+        $normalizedDate = DriverMonthlyKmReport::normalizeDate($date);
+        $service = app(DriverMonthlyKmReportService::class);
+        $rows = $service->statementRows(...DriverMonthlyKmReport::rangeFor($normalizedPeriod, $normalizedDate));
+
+        return self::buildEvaluationPayload($service->evaluate($rows));
+    }
+
+    /**
+     * Bảng kê chuyến và đánh giá tài xế của kỳ trong một lần tải (giữ tương thích cho các caller/test cũ).
      *
      * @return array{statement: list<array<string, mixed>>, evaluation: array{drivers: list<array<string, mixed>>, trips: list<array<string, mixed>>}}
      */
@@ -169,13 +254,14 @@ class DriverMonthlyKmTable extends Widget
         $rows = $service->statementRows(...DriverMonthlyKmReport::rangeFor(DriverMonthlyKmReport::normalizePeriod($period), DriverMonthlyKmReport::normalizeDate($date)));
 
         return [
-            'statement' => $this->statementPayload($rows),
-            'evaluation' => $this->evaluationPayload($service->evaluate($rows)),
+            'statement' => self::buildStatementPayload($rows),
+            'evaluation' => self::buildEvaluationPayload($service->evaluate($rows)),
         ];
     }
 
     /**
      * Xuất file Excel 3 sheet (Tổng hợp km, Bảng kê chuyến, Đánh giá lái xe) khớp đúng kỳ & bộ lọc đang xem.
+     * Kỳ nhiều chuyến (> SYNC_THRESHOLD) tự động đưa vào hàng đợi nền và báo chuông thông báo kèm link tải.
      */
     #[Renderless]
     public function exportExcel(
@@ -184,147 +270,48 @@ class DriverMonthlyKmTable extends Widget
         string $tab = 'summary',
         string $search = '',
         ?int $driverId = null,
-    ): StreamedResponse {
+    ): ?StreamedResponse {
         $normalizedPeriod = DriverMonthlyKmReport::normalizePeriod($period);
         $normalizedDate = DriverMonthlyKmReport::normalizeDate($date);
-        $report = $this->report($normalizedPeriod, $normalizedDate);
+        [$from, $to] = DriverMonthlyKmReport::rangeFor($normalizedPeriod, $normalizedDate);
 
-        $service = app(DriverMonthlyKmReportService::class);
-        $rawStatementRows = $service->statementRows(...DriverMonthlyKmReport::rangeFor($normalizedPeriod, $normalizedDate));
-        $statementRows = $this->statementPayload($rawStatementRows);
-        $evaluation = $this->evaluationPayload($service->evaluate($rawStatementRows));
+        $estimatedTripCount = Trip::query()
+            ->whereIn('status', [TripStatus::Completed, TripStatus::DriverSwap, TripStatus::Cancelled])
+            ->tap(fn (Builder $q): Builder => DriverMonthlyKmReportService::applyCompletionWindow($q, $from, $to))
+            ->count();
 
-        $needle = mb_strtolower(trim($search));
-        $plateNeedle = preg_replace('/[\s.\-]+/u', '', $needle) ?? $needle;
+        /** @var TripExcelBatchExportService $batchExportService */
+        $batchExportService = app(TripExcelBatchExportService::class);
+        $user = auth()->user();
 
-        /** @var array<int, ?string> $driverCodes */
-        $driverCodes = [];
-        /** @var array<int, string> $driverNames */
-        $driverNames = [];
-        foreach ($report['drivers'] as $driver) {
-            $id = (int) $driver['id'];
-            $driverCodes[$id] = $driver['code'] ?? null;
-            $driverNames[$id] = (string) ($driver['name'] ?? '');
+        if ($user instanceof User && $batchExportService->shouldQueue($estimatedTripCount)) {
+            $exportId = Str::uuid()->toString();
+
+            ExportDriverMonthlyKmExcelJob::dispatch(
+                exportId: $exportId,
+                userId: $user->id,
+                period: $normalizedPeriod,
+                date: $normalizedDate,
+                tab: in_array($tab, ['summary', 'statement', 'evaluation'], true) ? $tab : 'summary',
+                search: $search,
+                driverId: $driverId,
+            );
+
+            $batchExportService->notifyQueued($estimatedTripCount, 'chuyến');
+
+            return null;
         }
 
-        /** @var array<int, list<string>> $platesByDriverId */
-        $platesByDriverId = [];
-        foreach ($report['trips'] as $trip) {
-            if (filled($trip['plate'] ?? null)) {
-                $platesByDriverId[(int) $trip['driverId']][] = (string) $trip['plate'];
-            }
-        }
-        foreach ($statementRows as $row) {
-            if (blank($row['plate'] ?? null)) {
-                continue;
-            }
-            $rowDriverIds = is_array($row['driverIds'] ?? null) && $row['driverIds'] !== []
-                ? $row['driverIds']
-                : ($row['driverId'] !== null ? [(int) $row['driverId']] : []);
-            foreach ($rowDriverIds as $dId) {
-                $platesByDriverId[(int) $dId][] = (string) $row['plate'];
-            }
-        }
-
-        $matchesDriver = static function (int $id, string $name, ?string $code) use ($needle, $plateNeedle, $platesByDriverId): bool {
-            if ($needle === '') {
-                return true;
-            }
-            if (str_contains(mb_strtolower(trim("{$name} ".($code ?? ''))), $needle)) {
-                return true;
-            }
-            if ($plateNeedle === '') {
-                return false;
-            }
-            foreach ($platesByDriverId[$id] ?? [] as $plate) {
-                $normalizedPlate = preg_replace('/[\s.\-]+/u', '', mb_strtolower($plate)) ?? '';
-                if ($normalizedPlate !== '' && str_contains($normalizedPlate, $plateNeedle)) {
-                    return true;
-                }
-            }
-
-            return false;
-        };
-
-        $filteredDrivers = array_values(array_filter(
-            $report['drivers'],
-            fn (array $driver): bool => ($driverId === null || (int) $driver['id'] === $driverId)
-                && $matchesDriver((int) $driver['id'], (string) ($driver['name'] ?? ''), $driver['code'] ?? null),
-        ));
-
-        $filteredTotals = ($needle === '' && $driverId === null)
-            ? $report['totals']
-            : [
-                'trips' => array_sum(array_column($filteredDrivers, 'trips')),
-                'emptyTrips' => array_sum(array_column($filteredDrivers, 'emptyTrips')),
-                'kmTotal' => round(array_sum(array_column($filteredDrivers, 'kmTotal')), 1),
-                'kmLoaded' => round(array_sum(array_column($filteredDrivers, 'kmLoaded')), 1),
-                'kmEmpty' => round(array_sum(array_column($filteredDrivers, 'kmEmpty')), 1),
-            ];
-
-        $filteredStatement = array_values(array_filter(
-            $statementRows,
-            static function (array $row) use ($driverId, $needle, $plateNeedle, $driverCodes): bool {
-                $rowDriverIds = is_array($row['driverIds'] ?? null) ? $row['driverIds'] : [];
-                if ($driverId !== null) {
-                    $matchesSelected = ($row['driverId'] === $driverId) || in_array($driverId, $rowDriverIds, true);
-                    if (! $matchesSelected) {
-                        return false;
-                    }
-                }
-                if ($needle === '') {
-                    return true;
-                }
-
-                $codesText = implode(' ', array_filter(array_map(
-                    fn (int $id): ?string => $driverCodes[$id] ?? null,
-                    $rowDriverIds !== [] ? $rowDriverIds : ($row['driverId'] !== null ? [(int) $row['driverId']] : []),
-                )));
-                $text = mb_strtolower(trim(($row['driver'] ?? '').' '.($row['code'] ?? '').' '.$codesText));
-                if (str_contains($text, $needle)) {
-                    return true;
-                }
-
-                $plate = (string) ($row['plate'] ?? '');
-                if ($plate !== '' && $plateNeedle !== '') {
-                    $normalizedPlate = preg_replace('/[\s.\-]+/u', '', mb_strtolower($plate)) ?? '';
-                    if ($normalizedPlate !== '' && str_contains($normalizedPlate, $plateNeedle)) {
-                        return true;
-                    }
-                }
-
-                return false;
-            },
-        ));
-
-        $filteredEvaluationDrivers = array_values(array_filter(
-            $evaluation['drivers'],
-            fn (array $driver): bool => ($driverId === null || (int) $driver['id'] === $driverId)
-                && $matchesDriver((int) $driver['id'], (string) ($driver['name'] ?? ''), $driverCodes[(int) $driver['id']] ?? null),
-        ));
-
-        $filterParts = [];
-        if ($driverId !== null && isset($driverNames[$driverId]) && $driverNames[$driverId] !== '') {
-            $filterParts[] = 'Lái xe: '.$driverNames[$driverId];
-        }
-        if (trim($search) !== '') {
-            $filterParts[] = 'Tìm: "'.trim($search).'"';
-        }
-        $filterSummary = $filterParts !== [] ? implode(' · ', $filterParts) : null;
-
-        $spreadsheet = app(DriverMonthlyKmExcelExportService::class)->buildSpreadsheet(
-            periodLabel: (string) $report['periodLabel'],
-            drivers: $filteredDrivers,
-            totals: $filteredTotals,
-            statementRows: $filteredStatement,
-            evaluationDrivers: $filteredEvaluationDrivers,
-            driverCodes: $driverCodes,
-            activeTab: in_array($tab, ['summary', 'statement', 'evaluation'], true) ? $tab : 'summary',
-            filterSummary: $filterSummary,
+        $result = app(DriverMonthlyKmExcelExportService::class)->buildForPeriod(
+            period: $normalizedPeriod,
+            date: $normalizedDate,
+            tab: $tab,
+            search: $search,
+            driverId: $driverId,
         );
 
-        $periodSlug = Str::slug((string) $report['periodLabel']);
-        $filename = 'Bao-cao-tai-xe-'.($periodSlug !== '' ? $periodSlug : $normalizedDate).'.xlsx';
+        $spreadsheet = $result['spreadsheet'];
+        $filename = $result['filename'];
 
         return response()->streamDownload(function () use ($spreadsheet): void {
             (new Xlsx($spreadsheet))->save('php://output');
@@ -341,7 +328,7 @@ class DriverMonthlyKmTable extends Widget
      * @param  array{trips: list<array<string, mixed>>, drivers: list<array<string, mixed>>}  $evaluation
      * @return array{drivers: list<array<string, mixed>>, trips: list<array<string, mixed>>}
      */
-    private function evaluationPayload(array $evaluation): array
+    public static function buildEvaluationPayload(array $evaluation): array
     {
         $round = fn (?float $minutes): ?int => $minutes === null ? null : (int) round($minutes);
 
@@ -394,7 +381,7 @@ class DriverMonthlyKmTable extends Widget
      * @param  Collection<int, array<string, mixed>>  $rows
      * @return list<array<string, mixed>>
      */
-    private function statementPayload(Collection $rows): array
+    public static function buildStatementPayload(Collection $rows): array
     {
         $export = app(TripExcelExportService::class);
         $time = fn (mixed $value): ?string => $value ? Carbon::parse($value)->format('H:i d/m') : null;

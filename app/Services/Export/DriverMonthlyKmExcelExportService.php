@@ -2,13 +2,19 @@
 
 namespace App\Services\Export;
 
+use App\Filament\Pages\DriverMonthlyKmReport;
+use App\Filament\Widgets\DriverMonthlyKmTable;
+use App\Services\Km\DriverMonthlyKmReportService;
+use Illuminate\Support\Str;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
 use PhpOffice\PhpSpreadsheet\Style\Border;
+use PhpOffice\PhpSpreadsheet\Style\Conditional;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 
 /**
  * Xuất Excel 3 sheet cho màn hình "Báo cáo chuyến, km & bảng kê tài xế":
@@ -20,13 +26,191 @@ class DriverMonthlyKmExcelExportService
 {
     private const NAVY = '1E3A5F';
 
-    private const SUBHEADER_BG = 'EEF2F6';
-
     private const ZEBRA_BG = 'F8FAFC';
 
     private const TOTAL_BG = 'E2E8F0';
 
     private const BORDER_COLOR = 'CBD5E1';
+
+    /**
+     * Xây dựng workbook hoàn chỉnh theo kỳ & bộ lọc (dùng chung cho xuất đồng bộ và job hàng đợi).
+     *
+     * @return array{spreadsheet: Spreadsheet, filename: string, row_count: int}
+     */
+    public function buildForPeriod(
+        string $period,
+        string $date,
+        string $tab = 'summary',
+        string $search = '',
+        ?int $driverId = null,
+    ): array {
+        $normalizedPeriod = DriverMonthlyKmReport::normalizePeriod($period);
+        $normalizedDate = DriverMonthlyKmReport::normalizeDate($date);
+        $report = DriverMonthlyKmTable::buildReportData($normalizedPeriod, $normalizedDate);
+
+        $service = app(DriverMonthlyKmReportService::class);
+        $rawStatementRows = $service->statementRows(...DriverMonthlyKmReport::rangeFor($normalizedPeriod, $normalizedDate));
+        $statementRows = DriverMonthlyKmTable::buildStatementPayload($rawStatementRows);
+        $evaluation = DriverMonthlyKmTable::buildEvaluationPayload($service->evaluate($rawStatementRows));
+        unset($rawStatementRows);
+
+        $needle = mb_strtolower(trim($search));
+        $plateNeedle = preg_replace('/[\s.\-]+/u', '', $needle) ?? $needle;
+
+        /** @var array<int, ?string> $driverCodes */
+        $driverCodes = [];
+        /** @var array<int, string> $driverNames */
+        $driverNames = [];
+        foreach ($report['drivers'] as $driver) {
+            $id = (int) $driver['id'];
+            $driverCodes[$id] = $driver['code'] ?? null;
+            $driverNames[$id] = (string) ($driver['name'] ?? '');
+        }
+
+        /** @var array<int, list<string>> $platesByDriverId */
+        $platesByDriverId = [];
+        foreach ($report['trips'] as $trip) {
+            if (filled($trip['plate'] ?? null)) {
+                $platesByDriverId[(int) $trip['driverId']][] = (string) $trip['plate'];
+            }
+        }
+        foreach ($statementRows as $row) {
+            if (blank($row['plate'] ?? null)) {
+                continue;
+            }
+            $rowDriverIds = is_array($row['driverIds'] ?? null) && $row['driverIds'] !== []
+                ? $row['driverIds']
+                : ($row['driverId'] !== null ? [(int) $row['driverId']] : []);
+            foreach ($rowDriverIds as $dId) {
+                $platesByDriverId[(int) $dId][] = (string) $row['plate'];
+            }
+        }
+
+        $matchesDriver = static function (int $id, string $name, ?string $code) use ($needle, $plateNeedle, $platesByDriverId): bool {
+            if ($needle === '') {
+                return true;
+            }
+            if (str_contains(mb_strtolower(trim("{$name} ".($code ?? ''))), $needle)) {
+                return true;
+            }
+            if ($plateNeedle === '') {
+                return false;
+            }
+            foreach ($platesByDriverId[$id] ?? [] as $plate) {
+                $normalizedPlate = preg_replace('/[\s.\-]+/u', '', mb_strtolower($plate)) ?? '';
+                if ($normalizedPlate !== '' && str_contains($normalizedPlate, $plateNeedle)) {
+                    return true;
+                }
+            }
+
+            return false;
+        };
+
+        $filteredDrivers = array_values(array_filter(
+            $report['drivers'],
+            fn (array $driver): bool => ($driverId === null || (int) $driver['id'] === $driverId)
+                && $matchesDriver((int) $driver['id'], (string) ($driver['name'] ?? ''), $driver['code'] ?? null),
+        ));
+
+        $filteredTotals = ($needle === '' && $driverId === null)
+            ? $report['totals']
+            : [
+                'trips' => array_sum(array_column($filteredDrivers, 'trips')),
+                'emptyTrips' => array_sum(array_column($filteredDrivers, 'emptyTrips')),
+                'kmTotal' => round(array_sum(array_column($filteredDrivers, 'kmTotal')), 1),
+                'kmLoaded' => round(array_sum(array_column($filteredDrivers, 'kmLoaded')), 1),
+                'kmEmpty' => round(array_sum(array_column($filteredDrivers, 'kmEmpty')), 1),
+            ];
+
+        $filteredStatement = array_values(array_filter(
+            $statementRows,
+            static function (array $row) use ($driverId, $needle, $plateNeedle, $driverCodes): bool {
+                $rowDriverIds = is_array($row['driverIds'] ?? null) ? $row['driverIds'] : [];
+                if ($driverId !== null) {
+                    $matchesSelected = ($row['driverId'] === $driverId) || in_array($driverId, $rowDriverIds, true);
+                    if (! $matchesSelected) {
+                        return false;
+                    }
+                }
+                if ($needle === '') {
+                    return true;
+                }
+
+                $codesText = implode(' ', array_filter(array_map(
+                    fn (int $id): ?string => $driverCodes[$id] ?? null,
+                    $rowDriverIds !== [] ? $rowDriverIds : ($row['driverId'] !== null ? [(int) $row['driverId']] : []),
+                )));
+                $text = mb_strtolower(trim(($row['driver'] ?? '').' '.($row['code'] ?? '').' '.$codesText));
+                if (str_contains($text, $needle)) {
+                    return true;
+                }
+
+                $plate = (string) ($row['plate'] ?? '');
+                if ($plate !== '' && $plateNeedle !== '') {
+                    $normalizedPlate = preg_replace('/[\s.\-]+/u', '', mb_strtolower($plate)) ?? '';
+                    if ($normalizedPlate !== '' && str_contains($normalizedPlate, $plateNeedle)) {
+                        return true;
+                    }
+                }
+
+                return false;
+            },
+        ));
+
+        $filteredEvaluationDrivers = array_values(array_filter(
+            $evaluation['drivers'],
+            fn (array $driver): bool => ($driverId === null || (int) $driver['id'] === $driverId)
+                && $matchesDriver((int) $driver['id'], (string) ($driver['name'] ?? ''), $driverCodes[(int) $driver['id']] ?? null),
+        ));
+
+        $periodLabel = (string) $report['periodLabel'];
+        $rowCount = count($filteredStatement);
+
+        unset($report, $statementRows, $evaluation, $platesByDriverId);
+
+        $filterParts = [];
+        if ($driverId !== null && isset($driverNames[$driverId]) && $driverNames[$driverId] !== '') {
+            $filterParts[] = 'Lái xe: '.$driverNames[$driverId];
+        }
+        if (trim($search) !== '') {
+            $filterParts[] = 'Tìm: "'.trim($search).'"';
+        }
+        $filterSummary = $filterParts !== [] ? implode(' · ', $filterParts) : null;
+
+        $spreadsheet = $this->buildSpreadsheet(
+            periodLabel: $periodLabel,
+            drivers: $filteredDrivers,
+            totals: $filteredTotals,
+            statementRows: $filteredStatement,
+            evaluationDrivers: $filteredEvaluationDrivers,
+            driverCodes: $driverCodes,
+            activeTab: in_array($tab, ['summary', 'statement', 'evaluation'], true) ? $tab : 'summary',
+            filterSummary: $filterSummary,
+        );
+
+        $periodSlug = Str::slug($periodLabel);
+        $filename = 'Bao-cao-tai-xe-'.($periodSlug !== '' ? $periodSlug : $normalizedDate).'.xlsx';
+
+        return [
+            'spreadsheet' => $spreadsheet,
+            'filename' => $filename,
+            'row_count' => $rowCount,
+        ];
+    }
+
+    /**
+     * Lưu workbook ra file .xlsx và giải phóng bộ nhớ worksheet.
+     */
+    public function saveSpreadsheetToPath(Spreadsheet $spreadsheet, string $path): void
+    {
+        $directory = dirname($path);
+        if (! is_dir($directory)) {
+            mkdir($directory, 0775, true);
+        }
+
+        (new Xlsx($spreadsheet))->save($path);
+        $spreadsheet->disconnectWorksheets();
+    }
 
     /**
      * @param  list<array<string, mixed>>  $drivers
@@ -89,9 +273,11 @@ class DriverMonthlyKmExcelExportService
             $title .= " ({$filterSummary})";
         }
 
+        $sheet->getDefaultRowDimension()->setRowHeight(20);
         $this->writeHeaderBanner($sheet, $title, $headers, $lastCol);
 
-        $rowNum = 3;
+        $matrix = [];
+        $numericCodes = [];
         foreach ($drivers as $idx => $driver) {
             $kmTotal = (float) ($driver['kmTotal'] ?? 0);
             $kmLoaded = (float) ($driver['kmLoaded'] ?? 0);
@@ -99,28 +285,43 @@ class DriverMonthlyKmExcelExportService
             $trips = (int) ($driver['trips'] ?? 0);
             $emptyTrips = (int) ($driver['emptyTrips'] ?? 0);
             $loadedRatio = $kmTotal > 0 ? round($kmLoaded / $kmTotal, 4) : 0;
+            $code = (string) ($driver['code'] ?? '');
 
-            $sheet->setCellValue("A{$rowNum}", (string) ($driver['stationLabel'] ?? 'Chưa gán'));
-            $sheet->setCellValue("B{$rowNum}", (string) ($driver['name'] ?? ''));
-            $sheet->setCellValueExplicit("C{$rowNum}", (string) ($driver['code'] ?? ''), DataType::TYPE_STRING);
-            $sheet->setCellValue("D{$rowNum}", $trips);
-            $sheet->setCellValue("E{$rowNum}", $emptyTrips);
-            $sheet->setCellValue("F{$rowNum}", $kmLoaded);
-            $sheet->setCellValue("G{$rowNum}", $kmEmpty);
-            $sheet->setCellValue("H{$rowNum}", $kmTotal);
-            $sheet->setCellValue("I{$rowNum}", $trips > 0 ? $loadedRatio : null);
+            $matrix[] = [
+                (string) ($driver['stationLabel'] ?? 'Chưa gán'),
+                (string) ($driver['name'] ?? ''),
+                $code,
+                $trips,
+                $emptyTrips,
+                $kmLoaded,
+                $kmEmpty,
+                $kmTotal,
+                $trips > 0 ? $loadedRatio : null,
+            ];
 
-            $this->styleDataRow($sheet, $rowNum, $lastCol, $idx % 2 === 1);
-            $sheet->getStyle("C{$rowNum}:E{$rowNum}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
-            $sheet->getStyle("F{$rowNum}:H{$rowNum}")->getNumberFormat()->setFormatCode('#,##0.0');
-            $sheet->getStyle("I{$rowNum}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
-            $sheet->getStyle("I{$rowNum}")->getNumberFormat()->setFormatCode('0%');
-            $sheet->getStyle("H{$rowNum}")->getFont()->setBold(true);
+            if ($code !== '' && is_numeric($code)) {
+                $numericCodes[$idx + 3] = $code;
+            }
+        }
 
-            $rowNum++;
+        $rowCount = count($matrix);
+        if ($rowCount > 0) {
+            $sheet->fromArray($matrix, null, 'A3', true);
+            foreach ($numericCodes as $r => $code) {
+                $sheet->setCellValueExplicit("C{$r}", $code, DataType::TYPE_STRING);
+            }
+
+            $lastDataRow = 2 + $rowCount;
+            $this->styleDataRange($sheet, 3, $lastDataRow, $lastCol);
+            $sheet->getStyle("C3:E{$lastDataRow}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+            $sheet->getStyle("F3:H{$lastDataRow}")->getNumberFormat()->setFormatCode('#,##0.0');
+            $sheet->getStyle("I3:I{$lastDataRow}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+            $sheet->getStyle("I3:I{$lastDataRow}")->getNumberFormat()->setFormatCode('0%');
+            $sheet->getStyle("H3:H{$lastDataRow}")->getFont()->setBold(true);
         }
 
         // Dòng tổng cộng
+        $rowNum = 3 + $rowCount;
         $activeDrivers = count(array_filter($drivers, fn (array $d): bool => (int) ($d['trips'] ?? 0) > 0));
         $totalKm = (float) ($totals['kmTotal'] ?? 0);
         $totalLoaded = (float) ($totals['kmLoaded'] ?? 0);
@@ -209,9 +410,11 @@ class DriverMonthlyKmExcelExportService
             $title .= " ({$filterSummary})";
         }
 
+        $sheet->getDefaultRowDimension()->setRowHeight(20);
         $this->writeHeaderBanner($sheet, $title, $headers, $lastCol);
 
-        $rowNum = 3;
+        $matrix = [];
+        $numericPlates = [];
         $sumKmLoaded = 0.0;
         $sumKmEmpty = 0.0;
         $sumPcs = 0.0;
@@ -253,12 +456,17 @@ class DriverMonthlyKmExcelExportService
             $sumPcs += $pcs;
             $sumGw += $gw;
 
-            $values = [
+            $plate = (string) ($row['plate'] ?? '');
+            if ($plate !== '' && is_numeric($plate)) {
+                $numericPlates[$idx + 3] = $plate;
+            }
+
+            $matrix[] = [
                 $idx + 1,
                 (string) ($row['date'] ?? ''),
                 (string) ($row['code'] ?? ''),
                 (string) ($row['type'] ?? ''),
-                (string) ($row['plate'] ?? ''),
+                $plate,
                 (string) ($row['driver'] ?? ''),
                 $this->parseNumericOrString($row['operatingTime'] ?? ''),
                 (string) ($row['sentAt'] ?? ''),
@@ -286,31 +494,30 @@ class DriverMonthlyKmExcelExportService
                 (string) ($row['cargoType'] ?? ''),
                 (string) ($row['note'] ?? ''),
             ];
+        }
 
-            foreach ($values as $colIdx => $val) {
-                $col = Coordinate::stringFromColumnIndex($colIdx + 1);
-                if ($colIdx === 4 && is_string($val)) {
-                    $sheet->setCellValueExplicit("{$col}{$rowNum}", $val, DataType::TYPE_STRING);
-                } else {
-                    $sheet->setCellValue("{$col}{$rowNum}", $val);
-                }
+        $rowCount = count($matrix);
+        if ($rowCount > 0) {
+            $sheet->fromArray($matrix, null, 'A3', true);
+            foreach ($numericPlates as $r => $plate) {
+                $sheet->setCellValueExplicit("E{$r}", $plate, DataType::TYPE_STRING);
             }
 
-            $this->styleDataRow($sheet, $rowNum, $lastCol, $idx % 2 === 1);
-            $sheet->getStyle("A{$rowNum}:B{$rowNum}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
-            $sheet->getStyle("E{$rowNum}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
-            $sheet->getStyle("G{$rowNum}:K{$rowNum}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
-            $sheet->getStyle("M{$rowNum}:U{$rowNum}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
-            $sheet->getStyle("Z{$rowNum}:AA{$rowNum}")->getNumberFormat()->setFormatCode('#,##0.0');
-            $sheet->getStyle("AB{$rowNum}")->getNumberFormat()->setFormatCode('#,##0');
-            $sheet->getStyle("AC{$rowNum}")->getNumberFormat()->setFormatCode('#,##0.0');
-
-            $rowNum++;
+            $lastDataRow = 2 + $rowCount;
+            $this->styleDataRange($sheet, 3, $lastDataRow, $lastCol);
+            $sheet->getStyle("A3:B{$lastDataRow}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+            $sheet->getStyle("E3:E{$lastDataRow}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+            $sheet->getStyle("G3:K{$lastDataRow}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+            $sheet->getStyle("M3:U{$lastDataRow}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+            $sheet->getStyle("Z3:AA{$lastDataRow}")->getNumberFormat()->setFormatCode('#,##0.0');
+            $sheet->getStyle("AB3:AB{$lastDataRow}")->getNumberFormat()->setFormatCode('#,##0');
+            $sheet->getStyle("AC3:AC{$lastDataRow}")->getNumberFormat()->setFormatCode('#,##0.0');
         }
 
         // Dòng tổng cộng
+        $rowNum = 3 + $rowCount;
         $sheet->mergeCells("A{$rowNum}:F{$rowNum}");
-        $sheet->setCellValue("A{$rowNum}", sprintf('TỔNG · %d dòng chuyến', count($statementRows)));
+        $sheet->setCellValue("A{$rowNum}", sprintf('TỔNG · %d dòng chuyến', $rowCount));
         $sheet->setCellValue("Z{$rowNum}", round($sumKmLoaded, 1));
         $sheet->setCellValue("AA{$rowNum}", round($sumKmEmpty, 1));
         $sheet->setCellValue("AB{$rowNum}", round($sumPcs, 0));
@@ -392,28 +599,44 @@ class DriverMonthlyKmExcelExportService
             $title .= " ({$filterSummary})";
         }
 
+        $sheet->getDefaultRowDimension()->setRowHeight(20);
         $this->writeHeaderBanner($sheet, $title, $headers, $lastCol);
 
-        $rowNum = 3;
+        $matrix = [];
+        $numericCodes = [];
         foreach ($evaluationDrivers as $idx => $driver) {
             $id = (int) ($driver['id'] ?? 0);
+            $code = (string) ($driverCodes[$id] ?? '');
 
-            $sheet->setCellValue("A{$rowNum}", (string) ($driver['name'] ?? ''));
-            $sheet->setCellValueExplicit("B{$rowNum}", (string) ($driverCodes[$id] ?? ''), DataType::TYPE_STRING);
-            $sheet->setCellValue("C{$rowNum}", (int) ($driver['trips'] ?? 0));
-            $sheet->setCellValue("D{$rowNum}", (int) ($driver['flagged'] ?? 0));
-            $sheet->setCellValue("E{$rowNum}", $driver['completion'] !== null ? round((float) $driver['completion']) : null);
-            $sheet->setCellValue("F{$rowNum}", $driver['completionDiff'] !== null ? round((float) $driver['completionDiff']) : null);
-            $sheet->setCellValue("G{$rowNum}", $driver['wait'] !== null ? round((float) $driver['wait']) : null);
-            $sheet->setCellValue("H{$rowNum}", $driver['loading'] !== null ? round((float) $driver['loading']) : null);
-            $sheet->setCellValue("I{$rowNum}", $driver['unloading'] !== null ? round((float) $driver['unloading']) : null);
-            $sheet->setCellValue("J{$rowNum}", $driver['waitDiff'] !== null ? round((float) $driver['waitDiff']) : null);
+            $matrix[] = [
+                (string) ($driver['name'] ?? ''),
+                $code,
+                (int) ($driver['trips'] ?? 0),
+                (int) ($driver['flagged'] ?? 0),
+                $driver['completion'] !== null ? round((float) $driver['completion']) : null,
+                $driver['completionDiff'] !== null ? round((float) $driver['completionDiff']) : null,
+                $driver['wait'] !== null ? round((float) $driver['wait']) : null,
+                $driver['loading'] !== null ? round((float) $driver['loading']) : null,
+                $driver['unloading'] !== null ? round((float) $driver['unloading']) : null,
+                $driver['waitDiff'] !== null ? round((float) $driver['waitDiff']) : null,
+            ];
 
-            $this->styleDataRow($sheet, $rowNum, $lastCol, $idx % 2 === 1);
-            $sheet->getStyle("B{$rowNum}:J{$rowNum}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
-            $sheet->getStyle("E{$rowNum}:J{$rowNum}")->getNumberFormat()->setFormatCode('#,##0');
+            if ($code !== '' && is_numeric($code)) {
+                $numericCodes[$idx + 3] = $code;
+            }
+        }
 
-            $rowNum++;
+        $rowCount = count($matrix);
+        if ($rowCount > 0) {
+            $sheet->fromArray($matrix, null, 'A3', true);
+            foreach ($numericCodes as $r => $code) {
+                $sheet->setCellValueExplicit("B{$r}", $code, DataType::TYPE_STRING);
+            }
+
+            $lastDataRow = 2 + $rowCount;
+            $this->styleDataRange($sheet, 3, $lastDataRow, $lastCol);
+            $sheet->getStyle("B3:J{$lastDataRow}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+            $sheet->getStyle("E3:J{$lastDataRow}")->getNumberFormat()->setFormatCode('#,##0');
         }
 
         $widths = [
@@ -453,10 +676,7 @@ class DriverMonthlyKmExcelExportService
             ],
         ]);
 
-        foreach ($headers as $idx => $label) {
-            $col = Coordinate::stringFromColumnIndex($idx + 1);
-            $sheet->setCellValue("{$col}2", $label);
-        }
+        $sheet->fromArray($headers, null, 'A2', true);
         $sheet->getRowDimension(2)->setRowHeight(26);
         $sheet->getStyle("A2:{$lastCol}2")->applyFromArray([
             'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => 'FFFFFF']],
@@ -472,19 +692,29 @@ class DriverMonthlyKmExcelExportService
         ]);
     }
 
-    private function styleDataRow(Worksheet $sheet, int $rowNum, string $lastCol, bool $isStriped): void
+    /**
+     * Áp style một lần cho toàn vùng dữ liệu + tô màu dòng chẵn/lẻ bằng Conditional Formatting
+     * thay vì gọi getStyle() từng dòng (tránh nghẽn CPU & RAM khi xuất hàng nghìn dòng).
+     */
+    private function styleDataRange(Worksheet $sheet, int $startRow, int $endRow, string $lastCol): void
     {
-        $style = [
+        $range = "A{$startRow}:{$lastCol}{$endRow}";
+
+        $sheet->getStyle($range)->applyFromArray([
             'alignment' => ['vertical' => Alignment::VERTICAL_CENTER],
             'borders' => [
                 'allBorders' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => self::BORDER_COLOR]],
             ],
-        ];
-        if ($isStriped) {
-            $style['fill'] = ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => self::ZEBRA_BG]];
-        }
-        $sheet->getStyle("A{$rowNum}:{$lastCol}{$rowNum}")->applyFromArray($style);
-        $sheet->getRowDimension($rowNum)->setRowHeight(20);
+        ]);
+
+        $zebra = new Conditional;
+        $zebra->setConditionType(Conditional::CONDITION_EXPRESSION);
+        $zebra->addCondition('MOD(ROW(),2)=0');
+        $zebra->getStyle()->getFill()
+            ->setFillType(Fill::FILL_SOLID)
+            ->getEndColor()->setRGB(self::ZEBRA_BG);
+
+        $sheet->getStyle($range)->setConditionalStyles([$zebra]);
     }
 
     private function styleTotalRow(Worksheet $sheet, int $rowNum, string $lastCol): void
