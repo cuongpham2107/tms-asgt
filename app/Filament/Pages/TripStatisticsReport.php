@@ -682,7 +682,7 @@ class TripStatisticsReport extends Page
                 && (auth()->user()?->can('create', Order::class) ?? false)
                 && (auth()->user()?->can('create', Trip::class) ?? false))
             ->modalHeading('Import chuyến thiếu')
-            ->modalWidth(Width::Screen)
+            ->modalWidth(Width::Full)
             ->steps([
                 Step::make('Chọn file')
                     ->description('Chưa lưu gì ở bước này')
