@@ -29,6 +29,7 @@ use App\Services\Export\BillingStatement\BillingStatementExporter;
 use App\Services\Export\BillingStatement\BillingStatementTemplates;
 use App\Services\Export\TripExcelBatchExportService;
 use App\Services\Export\TripExcelExportService;
+use App\Services\Import\CompletedTripImporter;
 use App\Services\Import\OrderPackagesImporter;
 use App\Services\Trip\DeliveryProgressSyncService;
 use App\Services\Trip\TripCheckpointSequenceValidator;
@@ -57,12 +58,14 @@ use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
+use Filament\Schemas\Components\Wizard\Step;
 use Filament\Schemas\Schema;
 use Filament\Support\Enums\FontFamily;
 use Filament\Support\Enums\FontWeight;
 use Filament\Support\Enums\Width;
 use Filament\Support\Icons\Heroicon;
 use Filament\Support\RawJs;
+use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Arr;
@@ -140,6 +143,12 @@ class TripStatisticsReport extends Page
 
     /** Đổi giá trị này sau mỗi lần ghi dữ liệu để widget React nhận cấu hình mới. */
     public int $dataVersion = 0;
+
+    /** Số chuyến sẽ lưu ở cửa sổ Import chuyến thiếu; 0 thì khoá nút lưu. */
+    public int $importableTripCount = 0;
+
+    /** @var array<string, array{error: ?string, rows: list<array<string, mixed>>}> */
+    protected array $importTripsPreview = [];
 
     public function mount(): void
     {
@@ -418,6 +427,7 @@ class TripStatisticsReport extends Page
                     $this->page = 1;
                 }),
             $this->importPackagesAction(),
+            $this->importTripsAction(),
             Action::make('export')
                 ->label('Xuất Excel (.xlsx)')
                 ->icon('heroicon-m-arrow-down-tray')
@@ -657,6 +667,102 @@ class TripStatisticsReport extends Page
                     ->persistent($notFound !== [])
                     ->send();
             });
+    }
+
+    /**
+     * Đẩy bổ sung chuyến đã chạy xong từ Excel (cùng tên cột với file xuất Bảng kê).
+     */
+    public function importTripsAction(): Action
+    {
+        return Action::make('importTrips')
+            ->label('Import chuyến thiếu')
+            ->icon('heroicon-m-arrow-up-tray')
+            ->color('info')
+            ->authorize(fn (): bool => $this->canEditCharges()
+                && (auth()->user()?->can('create', Order::class) ?? false)
+                && (auth()->user()?->can('create', Trip::class) ?? false))
+            ->modalHeading('Import chuyến thiếu')
+            ->modalWidth(Width::Screen)
+            ->steps([
+                Step::make('Chọn file')
+                    ->description('Chưa lưu gì ở bước này')
+                    ->schema([
+                        FileUpload::make('file')
+                            ->label('File Excel')
+                            ->helperText('Mỗi dòng sẽ tạo 1 đơn hàng và 1 chuyến đã hoàn thành. Để trống cột Mã đơn hàng, hệ thống tự sinh mã.')
+                            ->acceptedFileTypes([
+                                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                                'application/vnd.ms-excel',
+                            ])
+                            ->storeFiles(false)
+                            ->required(),
+                    ])
+                    ->afterValidation(function (Get $get): void {
+                        $rows = collect($this->previewImportTrips($get('file'))['rows'] ?? []);
+                        $this->importableTripCount = $rows->contains('status', 'error') ? 0 : $rows->where('status', 'new')->count();
+                    }),
+                Step::make('Xem lại dữ liệu')
+                    ->description('Kiểm tra rồi mới lưu')
+                    ->schema([
+                        Placeholder::make('preview')
+                            ->hiddenLabel()
+                            ->content(fn (Get $get): View => view('filament.pages.partials.import-trips-preview', [
+                                'preview' => $this->previewImportTrips($get('file')),
+                            ])),
+                    ]),
+            ])
+            ->modalSubmitAction(fn (Action $action): Action => $action
+                ->label(fn (): string => $this->importableTripCount > 0 ? "Lưu {$this->importableTripCount} chuyến" : 'Không có chuyến để lưu')
+                ->disabled(fn (): bool => $this->importableTripCount === 0))
+            ->action(function (array $data): void {
+                /** @var TemporaryUploadedFile $file */
+                $file = $data['file'];
+                $result = app(CompletedTripImporter::class)->import($file->getRealPath(), (int) auth()->id());
+
+                if ($result['created'] !== []) {
+                    $this->clearBaseRowsCache();
+                    $this->bumpDataVersion();
+                }
+
+                $hasErrors = $result['errors'] !== [];
+                $createdCount = count($result['created']);
+                $lines = $hasErrors
+                    ? $result['errors']
+                    : [
+                        ...($createdCount > 0 ? ['Mã đơn: '.$result['created'][0].($createdCount > 1 ? ' … '.end($result['created']) : '')] : []),
+                        ...$result['skipped'],
+                        ...$result['warnings'],
+                    ];
+                $hiddenCount = max(0, count($lines) - 20);
+
+                Notification::make()
+                    ->title($hasErrors
+                        ? 'Chưa import: '.count($result['errors']).' dòng lỗi'
+                        : "Đã tạo {$createdCount} chuyến".($result['skipped'] !== [] ? ', bỏ qua '.count($result['skipped']).' dòng' : ''))
+                    // Nội dung có chữ lấy từ file nên phải escape: thông báo hiển thị HTML.
+                    ->body(collect($lines)->take(20)->map(fn (string $line): string => e($line))->when($hiddenCount > 0, fn (Collection $shown): Collection => $shown->push("… và {$hiddenCount} dòng nữa"))->implode('<br>'))
+                    ->status(match (true) {
+                        $hasErrors => 'danger',
+                        $result['skipped'] !== [] || $result['warnings'] !== [] => 'warning',
+                        default => 'success',
+                    })
+                    ->persistent()
+                    ->send();
+            });
+    }
+
+    /**
+     * @return array{error: ?string, rows: list<array<string, mixed>>}|null null khi chưa chọn file
+     */
+    private function previewImportTrips(mixed $file): ?array
+    {
+        $file = Arr::first(Arr::wrap($file));
+        if (! $file instanceof TemporaryUploadedFile) {
+            return null;
+        }
+
+        // Một request gọi vài lần (kiểm tra bước 1, vẽ bước 2): chỉ đọc file một lần.
+        return $this->importTripsPreview[$file->getFilename()] ??= app(CompletedTripImporter::class)->preview($file->getRealPath());
     }
 
     public function editChargeAction(): Action

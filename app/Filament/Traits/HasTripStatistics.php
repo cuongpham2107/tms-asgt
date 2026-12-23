@@ -98,6 +98,7 @@ trait HasTripStatistics
             ->get([
                 'order_id',
                 'price_code',
+                'cargo_type',
                 'rate_type',
                 'base_price',
                 'fuel_adjustment_percent',
@@ -515,7 +516,7 @@ trait HasTripStatistics
 
         $direction = ($this->sortDirection ?? 'asc') === 'desc' ? 'desc' : 'asc';
         $chargeColumns = [
-            'priceCode', 'rateType', 'basePrice', 'fuelPercent',
+            'priceCode', 'chargeCargoType', 'rateType', 'basePrice', 'fuelPercent',
             'adjustedPrice', 'waitingDuration', 'waitingFee', 'otherFees', 'vat', 'total',
         ];
         $charges = in_array($sortBy, $chargeColumns, true)
@@ -600,6 +601,7 @@ trait HasTripStatistics
             'cargoType' => trim((string) ($row['cargo_type'] ?? '')),
             'chargeableWeight' => $positiveNumber($row['chargeable_weight'] ?? 0),
             'priceCode' => $charge?->price_code,
+            'chargeCargoType' => $charge?->cargo_type?->value,
             'rateType' => $charge?->rate_type,
             'basePrice' => $charge?->base_price !== null ? (float) $charge->base_price : null,
             'fuelPercent' => $charge !== null ? (float) $charge->fuel_adjustment_percent : null,
@@ -733,6 +735,7 @@ trait HasTripStatistics
             'chargeableWeight' => $positive($row['chargeable_weight'] ?? 0),
             'charge' => $charge === null ? null : [
                 'priceCode' => $charge->price_code,
+                'cargoType' => $charge->cargo_type?->value,
                 'rateType' => $charge->rate_type ?: 'Chuẩn',
                 'basePrice' => $charge->base_price === null ? null : (float) $charge->base_price,
                 'fuelPercent' => (float) $charge->fuel_adjustment_percent,
