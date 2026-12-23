@@ -29,8 +29,9 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\HtmlString;
 
 /**
- * Biểu đồ 5 đường so sánh 5 chỉ số vận hành theo tuần / tháng / quý / năm (mốc ca 8h–8h+),
- * lọc được theo khách hàng, loại đơn, điểm đi, điểm đến. Chỉ số ③ đổi kg ra tấn (÷1.000).
+ * Biểu đồ 6 đường so sánh 6 chỉ số vận hành theo tuần / tháng / quý / năm (mốc ca 8h–8h+),
+ * lọc được theo khách hàng, loại đơn, điểm đi, điểm đến. Chỉ số ③ đổi kg ra tấn (÷1.000),
+ * chỉ số ⑥ là tổng kg cả kỳ đổi ra nghìn tấn (÷10^6).
  * Mọi chỉ số xét chuyến theo mốc checkpoint "Bắt đầu chuyến"; chuyến chưa có mốc này không được tính.
  */
 class OperationsKpiTrendChartWidget extends ChartWidget
@@ -40,7 +41,7 @@ class OperationsKpiTrendChartWidget extends ChartWidget
     use HasWidgetShield;
     use StylesDashboardChart;
 
-    protected ?string $heading = 'So sánh 5 chỉ số vận hành';
+    protected ?string $heading = 'So sánh 6 chỉ số vận hành';
 
     protected int|string|array $columnSpan = 'full';
 
@@ -48,6 +49,8 @@ class OperationsKpiTrendChartWidget extends ChartWidget
     protected ?string $pollingInterval = null;
 
     private const KG_DIVISOR = 1_000;
+
+    private const TOTAL_KG_DIVISOR = 1_000_000;
 
     /** Số kỳ hiển thị và đơn vị Carbon cho mỗi chế độ báo cáo. */
     private const PERIODS = [
@@ -95,7 +98,7 @@ class OperationsKpiTrendChartWidget extends ChartWidget
     public function getDescription(): string|Htmlable|null
     {
         $this->getCachedData();
-        [$hours, $rentTrips, $output, $externalOrders, $km] = $this->latestValues + [0.0, 0.0, 0.0, 0.0, 0.0];
+        [$hours, $rentTrips, $output, $externalOrders, $km, $totalOutput] = $this->latestValues + [0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
         $minutes = (int) round($hours * 60);
 
         $bits = [
@@ -104,13 +107,14 @@ class OperationsKpiTrendChartWidget extends ChartWidget
             '③ '.number_format($output, 2, ',', '.').' tấn/chuyến HHHK',
             '④ '.number_format($externalOrders, 1, ',', '.').' đơn hàng ngoài/ngày',
             '⑤ '.number_format($km, 1, ',', '.').' km/chuyến xe nhà',
+            '⑥ '.number_format($totalOutput, 3, ',', '.').' nghìn tấn HHHK',
         ];
 
         return new HtmlString(
             '<div class="text-xs text-gray-600 dark:text-gray-300">Kỳ hiện tại: '.e(implode(' · ', $bits)).'</div>'
             .'<div class="mt-0.5 text-[11px] text-gray-400 dark:text-gray-500">'
             .'Xét theo mốc Bắt đầu chuyến · ① Bắt đầu chuyến → giao xong điểm cuối (giờ) · ② Xe thuê thường + ANHK, không tính xe đặc biệt · '
-            .'③ Tổng kg HHHK ÷ chuyến HHHK có sản lượng ÷ 1.000 (tấn) · ⑤ Km cả chuyến xe nhà ÷ chuyến hàng xe nhà · '
+            .'③ Tổng kg HHHK ÷ chuyến HHHK có sản lượng ÷ 1.000 (tấn) · ⑤ Km cả chuyến xe nhà ÷ chuyến hàng xe nhà · ⑥ Tổng kg HHHK cả kỳ ÷ 10⁶ (nghìn tấn) · '
             .'Không tính chuyến chạy rỗng, đi BDSC, huỷ, chưa chạy</div>'
         );
     }
@@ -164,7 +168,7 @@ class OperationsKpiTrendChartWidget extends ChartWidget
         }
 
         $ratio = static fn (float $a, float $b, float $divisor = 1.0, int $precision = 2): float => $b > 0 ? round($a / $b / $divisor, $precision) : 0.0;
-        $series = array_fill(0, 5, []);
+        $series = array_fill(0, 6, []);
         foreach ($buckets as $i => $bucket) {
             $days = $this->elapsedDays($bucket['start'], $bucket['end']);
             // TG khai thác: hệ số 1/60 để đổi phút sang giờ.
@@ -174,6 +178,7 @@ class OperationsKpiTrendChartWidget extends ChartWidget
             $series[2][] = $ratio($sums['hhhk_kg'][$i], $sums['hhhk_weighed_trips'][$i], self::KG_DIVISOR);
             $series[3][] = $ratio($sums['external_orders'][$i], $days);
             $series[4][] = $ratio($sums['company_km'][$i], $sums['company_trips'][$i]);
+            $series[5][] = round($sums['hhhk_kg'][$i] / self::TOTAL_KG_DIVISOR, 3);
         }
 
         $this->latestValues = array_map(static fn (array $s): float => (float) end($s), $series);
@@ -185,6 +190,7 @@ class OperationsKpiTrendChartWidget extends ChartWidget
                 $this->buildTrendLineDataset('③ Tấn HHHK/chuyến', $series[2], '#0284c7', 'rgba(2, 132, 199, 0.06)', false),
                 $this->buildTrendLineDataset('④ Đơn hàng ngoài/ngày', $series[3], '#10b981', 'rgba(16, 185, 129, 0.06)', false),
                 $this->buildTrendLineDataset('⑤ Km xe nhà/chuyến', $series[4], '#e11d48', 'rgba(225, 29, 72, 0.06)', false),
+                $this->buildTrendLineDataset('⑥ Tổng sản lượng HHHK (nghìn tấn)', $series[5], '#a16207', 'rgba(161, 98, 7, 0.06)', false),
             ],
             'labels' => array_column($buckets, 'label'),
         ];
