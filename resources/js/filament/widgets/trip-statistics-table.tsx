@@ -639,6 +639,8 @@ function rowTone(row: Row): 'locked' | 'edited' | 'missing' | null {
     return row.charge?.missing ? 'missing' : null
 }
 
+const BULK_BUTTON_CLASS = 'cursor-pointer rounded-lg bg-primary-600 px-3 py-1.5 font-semibold text-white shadow-xs hover:bg-primary-500'
+
 const CHECKBOX_CLASS = 'fi-checkbox-input rounded border-gray-300 text-primary-600 focus:ring-primary-500 dark:border-white/20 dark:bg-white/5'
 
 function RowView({
@@ -1112,6 +1114,12 @@ function TripStatistics({ configuration, wire }: { configuration: Snapshot<Confi
     // Đơn đang tích (giữ khi chuyển trang / sắp xếp). Đổi bộ lọc thì bỏ chọn, tránh sửa nhầm đơn không còn thấy trên bảng.
     const canSelect = configuration.canEditOrders === true && filters.activeTab !== 'empty'
     const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set())
+    // true: chọn mọi đơn khớp bộ lọc (kể cả trang khác), máy chủ tự lấy danh sách.
+    const [allFiltered, setAllFiltered] = useState(false)
+    const clearSelection = () => {
+        setSelectedIds(new Set())
+        setAllFiltered(false)
+    }
     const filterKey = JSON.stringify([
         configuration.period,
         filters.activeTab,
@@ -1123,23 +1131,36 @@ function TripStatistics({ configuration, wire }: { configuration: Snapshot<Confi
         filters.chargeStatus,
     ])
 
-    useEffect(() => setSelectedIds(new Set()), [filterKey])
+    useEffect(clearSelection, [filterKey])
 
     useEffect(() => {
-        const clear = () => setSelectedIds(new Set())
-        window.addEventListener('trip-statistics-selection-saved', clear)
+        window.addEventListener('trip-statistics-selection-saved', clearSelection)
 
-        return () => window.removeEventListener('trip-statistics-selection-saved', clear)
+        return () => window.removeEventListener('trip-statistics-selection-saved', clearSelection)
     }, [])
 
     const pageOrderIds = configuration.rows.flatMap((row) => (row.orderId ? [row.orderId] : []))
-    const isPageSelected = pageOrderIds.length > 0 && pageOrderIds.every((id) => selectedIds.has(id))
+    const isPageSelected = allFiltered || (pageOrderIds.length > 0 && pageOrderIds.every((id) => selectedIds.has(id)))
 
-    const toggleOrder = (orderId: number) =>
-        setSelectedIds((prev) => (prev.has(orderId) ? new Set([...prev].filter((id) => id !== orderId)) : new Set([...prev, orderId])))
+    const toggleOrder = (orderId: number) => {
+        // Đang chọn tất cả mà bỏ 1 dòng: chỉ còn giữ các dòng khác của trang đang xem.
+        const current = allFiltered ? pageOrderIds : [...selectedIds]
+        setAllFiltered(false)
+        setSelectedIds(new Set(current.includes(orderId) ? current.filter((id) => id !== orderId) : [...current, orderId]))
+    }
 
-    const togglePage = () =>
+    const togglePage = () => {
+        if (allFiltered) {
+            clearSelection()
+            return
+        }
         setSelectedIds((prev) => (isPageSelected ? new Set([...prev].filter((id) => !pageOrderIds.includes(id))) : new Set([...prev, ...pageOrderIds])))
+    }
+
+    const openBulkAction = (name: string) => run(() => page.mountAction(name, allFiltered ? { allFiltered: true } : { orderIds: [...selectedIds] }))
+
+    // Đổi khách của hàng ngoài là đổi tiền cước, nên cần quyền sửa cước.
+    const canChangeCustomer = filters.activeTab !== 'external' || canEditCharges
 
     return (
         <div className={`w-full space-y-3 transition-opacity ${busy ? 'pointer-events-none opacity-60' : ''}`}>
@@ -1362,29 +1383,31 @@ function TripStatistics({ configuration, wire }: { configuration: Snapshot<Confi
                 </div>
             </div>
 
-            {canSelect && selectedIds.size > 0 && (
+            {canSelect && (allFiltered || selectedIds.size > 0) && (
                 // Nổi ở cuối màn hình: không đẩy bảng xuống, nên tích liên tiếp không bị lệch dòng.
                 <div className="fixed bottom-6 left-1/2 z-30 flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-wrap items-center gap-3 rounded-xl bg-white px-4 py-2.5 text-xs text-gray-700 shadow-lg ring-1 ring-primary-600/30 dark:bg-gray-800 dark:text-gray-200">
                     <span>
-                        Đã chọn <b className="font-semibold">{count(selectedIds.size)}</b> đơn
+                        Đã chọn{allFiltered ? ' tất cả' : ''} <b className="font-semibold">{count(allFiltered ? pagination.total : selectedIds.size)}</b> đơn
+                        {allFiltered ? ' đang lọc' : ''}
                     </span>
-                    <button
-                        type="button"
-                        className="cursor-pointer rounded-lg bg-primary-600 px-3 py-1.5 font-semibold text-white shadow-xs hover:bg-primary-500"
-                        onClick={() => run(() => page.mountAction('bulkUpdateArea', { orderIds: [...selectedIds] }))}
-                    >
+                    <button type="button" className={BULK_BUTTON_CLASS} onClick={() => openBulkAction('bulkUpdateArea')}>
                         Đổi khu vực
                     </button>
-                    {pagination.total > selectedIds.size && (
+                    {canChangeCustomer && (
+                        <button type="button" className={BULK_BUTTON_CLASS} onClick={() => openBulkAction('bulkUpdateCustomer')}>
+                            Đổi khách hàng
+                        </button>
+                    )}
+                    {!allFiltered && pagination.total > selectedIds.size && (
                         <button
                             type="button"
                             className="cursor-pointer font-medium text-primary-600 hover:underline dark:text-primary-400"
-                            onClick={() => run(() => page.mountAction('bulkUpdateArea', { allFiltered: true }))}
+                            onClick={() => setAllFiltered(true)}
                         >
-                            Đổi khu vực cho tất cả {count(pagination.total)} đơn đang lọc
+                            Chọn tất cả {count(pagination.total)} đơn đang lọc
                         </button>
                     )}
-                    <button type="button" className="ms-auto cursor-pointer text-gray-500 hover:underline dark:text-gray-400" onClick={() => setSelectedIds(new Set())}>
+                    <button type="button" className="cursor-pointer text-gray-500 hover:underline dark:text-gray-400" onClick={clearSelection}>
                         Bỏ chọn
                     </button>
                 </div>
@@ -1480,7 +1503,7 @@ function TripStatistics({ configuration, wire }: { configuration: Snapshot<Confi
                                         columns={visibleColumns}
                                         stickyMap={stickyMap}
                                         page={page}
-                                        selected={row.orderId !== null && selectedIds.has(row.orderId)}
+                                        selected={allFiltered || (row.orderId !== null && selectedIds.has(row.orderId))}
                                         onToggle={canSelect ? toggleOrder : undefined}
                                     />
                                 ))

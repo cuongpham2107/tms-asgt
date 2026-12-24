@@ -12,8 +12,8 @@ use App\Enums\VehicleType;
 use App\Filament\Resources\Customers\Schemas\CustomerForm;
 use App\Filament\Resources\FreightRates\Schemas\FreightRateForm;
 use App\Filament\Resources\Orders\Schemas\OrderForm;
+use App\Filament\Traits\BulkUpdatesTripOrders;
 use App\Filament\Traits\HasTripStatistics;
-use App\Models\Area;
 use App\Models\Customer;
 use App\Models\FeeType;
 use App\Models\FreightRate;
@@ -72,7 +72,6 @@ use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\HtmlString;
 use Livewire\Attributes\Url;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
@@ -82,6 +81,7 @@ use UnitEnum;
 
 class TripStatisticsReport extends Page
 {
+    use BulkUpdatesTripOrders;
     use HasPageShield;
     use HasTripStatistics;
 
@@ -669,90 +669,6 @@ class TripStatisticsReport extends Page
                     ->persistent($notFound !== [])
                     ->send();
             });
-    }
-
-    /**
-     * Đổi khu vực cho nhiều đơn: các dòng đang tích (orderIds) hoặc mọi đơn khớp bộ lọc hiện tại (allFiltered).
-     */
-    public function bulkUpdateAreaAction(): Action
-    {
-        return Action::make('bulkUpdateArea')
-            // Cùng quyền với menu Đơn hàng (Shield: Update:Order).
-            ->authorize(fn (): bool => auth()->user()?->can('Update:Order') ?? false)
-            ->modalHeading('Đổi khu vực hàng loạt')
-            ->modalWidth(Width::Large)
-            ->modalSubmitActionLabel('Lưu khu vực')
-            // Chốt danh sách đơn lúc mở cửa sổ, để số đơn được sửa đúng bằng số đã hiện ra.
-            ->fillForm(fn (array $arguments): array => [
-                'order_ids' => ($arguments['allFiltered'] ?? false)
-                    ? $this->getAllRows()->pluck('order_id')->filter()->unique()->values()->all()
-                    : array_values(array_unique(array_map('intval', $arguments['orderIds'] ?? []))),
-            ])
-            ->schema([
-                Hidden::make('order_ids'),
-                TextEntry::make('selected_areas')
-                    ->label('Khu vực hiện tại')
-                    ->state(fn (Get $get): string => $this->describeAreasOfOrders($get('order_ids') ?? [])),
-                Select::make('area_id')
-                    ->label('Khu vực mới')
-                    ->options(fn (): array => array_column($this->getAreaOptions(), 'label', 'id'))
-                    ->helperText('Đơn HHHK chuyển vào hoặc ra khỏi khu vực ASG sẽ được tính lại các cột thời gian đóng hàng, di chuyển và vào kho.')
-                    ->native(false)
-                    ->required(),
-            ])
-            ->action(function (array $data): void {
-                $area = Area::query()->where('is_active', true)->findOrFail($data['area_id']);
-                $orderIds = array_map('intval', $data['order_ids'] ?? []);
-                $updated = 0;
-
-                // Lưu từng đơn (không update một câu SQL) để nhật ký thay đổi ghi lại ai đổi, từ khu vực nào.
-                DB::transaction(function () use ($orderIds, $area, &$updated): void {
-                    foreach (array_chunk($orderIds, 500) as $chunk) {
-                        $orders = Order::query()
-                            ->whereKey($chunk)
-                            ->where(fn (Builder $query): Builder => $query->whereNull('area_id')->orWhere('area_id', '!=', $area->id))
-                            ->get();
-
-                        foreach ($orders as $order) {
-                            $order->update(['area_id' => $area->id]);
-                            $updated++;
-                        }
-                    }
-                });
-
-                $this->clearBaseRowsCache();
-                $this->bumpDataVersion();
-                $this->dispatch('trip-statistics-selection-saved');
-
-                $unchanged = count($orderIds) - $updated;
-                Notification::make()
-                    ->title("Đã đổi khu vực cho {$updated} đơn sang ".self::areaLabel($area))
-                    ->body($unchanged > 0 ? "{$unchanged} đơn đã ở khu vực này nên giữ nguyên." : null)
-                    ->success()
-                    ->send();
-            });
-    }
-
-    /**
-     * Tóm tắt "1.009 đơn: ASG 992, NBA 17" cho cửa sổ đổi khu vực.
-     *
-     * @param  list<int>  $orderIds
-     */
-    private function describeAreasOfOrders(array $orderIds): string
-    {
-        $counts = collect($orderIds)
-            ->chunk(500)
-            ->flatMap(fn (Collection $chunk): Collection => Order::query()->with('area')->whereKey($chunk->all())->get(['id', 'area_id']))
-            ->countBy(fn (Order $order): string => $order->area === null ? 'Chưa có' : self::areaLabel($order->area))
-            ->sortDesc();
-
-        return number_format($counts->sum(), 0, ',', '.').' đơn: '
-            .$counts->map(fn (int $count, string $label): string => "{$label} {$count}")->implode(', ');
-    }
-
-    private static function areaLabel(Area $area): string
-    {
-        return $area->code === 'PROVINCE' ? 'Điểm khác' : (string) ($area->code ?: $area->name);
     }
 
     /**

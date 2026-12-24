@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\CargoType;
 use App\Enums\OrderStatus;
 use App\Enums\OrderType;
 use App\Enums\TripStatus;
@@ -8,11 +9,16 @@ use App\Enums\VehicleType;
 use App\Filament\Pages\TripStatisticsReport;
 use App\Filament\Widgets\TripStatisticsTable;
 use App\Models\Area;
+use App\Models\BillingZone;
 use App\Models\Customer;
+use App\Models\FreightRate;
+use App\Models\Location;
 use App\Models\Order;
+use App\Models\OrderDeliveryPoint;
 use App\Models\Trip;
 use App\Models\User;
 use App\Models\Vehicle;
+use App\Services\Billing\OrderChargeCalculator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Livewire;
@@ -23,8 +29,8 @@ uses(RefreshDatabase::class);
 const REPORT_RANGE = ['startDate' => '2026-12-01', 'endDate' => '2026-12-24'];
 
 beforeEach(function () {
-    $this->canUpdateOrder = true;
-    Gate::before(fn (User $user, string $ability): bool => $ability !== 'Update:Order' || $this->canUpdateOrder);
+    $this->denied = [];
+    Gate::before(fn (User $user, string $ability): bool => ! in_array($ability, $this->denied, true));
 
     $this->asg = Area::create(['code' => 'ASG', 'name' => 'Hàng GOM', 'is_active' => true, 'sort_order' => 1]);
     $this->nba = Area::create(['code' => 'NBA', 'name' => 'Hàng đến NBA', 'is_active' => true, 'sort_order' => 2]);
@@ -137,10 +143,115 @@ test('bulk area change requires a new area', function () {
 
 test('users without order update permission cannot change areas or select rows', function () {
     $order = ($this->makeOrder)('A1', $this->alsb, $this->asg);
-    $this->canUpdateOrder = false;
+    $this->denied = ['Update:Order'];
 
     Livewire::test(TripStatisticsReport::class, REPORT_RANGE)
-        ->assertActionHidden('bulkUpdateArea', ['orderIds' => [$order->id]]);
+        ->assertActionHidden('bulkUpdateArea', ['orderIds' => [$order->id]])
+        ->assertActionHidden('bulkUpdateCustomer', ['orderIds' => [$order->id]]);
 
     expect(Livewire::test(TripStatisticsTable::class, REPORT_RANGE)->instance()->getRendererConfiguration()['canEditOrders'])->toBeFalse();
+});
+
+/**
+ * Đơn hàng ngoài 5 tấn tuyến Yên Bình → Quế Võ, đã có cước theo khách đang gán.
+ */
+function makeChargedOrder(object $test, string $code, Customer $customer): Order
+{
+    $zones = collect(['YEN-BINH', 'QUE-VO'])->map(fn (string $zone): BillingZone => BillingZone::firstOrCreate(['code' => $zone], ['name' => $zone]));
+    $locations = $zones->map(fn (BillingZone $zone): Location => Location::firstOrCreate(
+        ['code' => $zone->code],
+        ['name' => $zone->code, 'billing_zone_id' => $zone->id, 'loc_type' => 'pickup', 'is_active' => true],
+    ));
+
+    $order = ($test->makeOrder)($code, $customer, $test->nba, OrderType::External);
+    $order->update(['pickup_location_id' => $locations[0]->id, 'chargeable_weight' => 5]);
+    OrderDeliveryPoint::create(['order_id' => $order->id, 'location_id' => $locations[1]->id, 'sequence' => 1]);
+    app(OrderChargeCalculator::class)->calculate($order->fresh());
+
+    return $order;
+}
+
+function setRoutePrice(Customer $customer, int $price): void
+{
+    $zones = collect(['YEN-BINH', 'QUE-VO'])->map(fn (string $zone): int => BillingZone::firstOrCreate(['code' => $zone], ['name' => $zone])->id);
+
+    FreightRate::create([
+        'customer_id' => $customer->id,
+        'origin_zone_id' => $zones[0],
+        'destination_zone_id' => $zones[1],
+        'cargo_type' => CargoType::Gcr,
+        'effective_from' => '2026-01-01',
+        'prices' => ['5' => $price],
+    ]);
+}
+
+test('bulk customer change updates only the ticked orders', function () {
+    $ticked = ($this->makeOrder)('A1', $this->alsb, $this->asg);
+    $untouched = ($this->makeOrder)('A2', $this->alsb, $this->asg);
+
+    Livewire::test(TripStatisticsReport::class, REPORT_RANGE)
+        ->callAction('bulkUpdateCustomer', ['customer_id' => $this->clc->id], ['orderIds' => [$ticked->id]])
+        ->assertHasNoActionErrors()
+        ->assertNotified('Đã đổi 1 đơn sang khách hàng CLC')
+        ->assertDispatched('trip-statistics-selection-saved');
+
+    expect($ticked->fresh()->customer_id)->toBe($this->clc->id)
+        ->and($untouched->fresh()->customer_id)->toBe($this->alsb->id);
+});
+
+test('bulk customer change reprices external orders with the new customer rates', function () {
+    setRoutePrice($this->alsb, 1_000_000);
+    setRoutePrice($this->clc, 1_500_000);
+    $this->alsb->update(['fuel_adjustment_percent' => 2]);
+    $this->clc->update(['fuel_adjustment_percent' => 5]);
+    $standard = makeChargedOrder($this, 'E1', $this->alsb);
+    $handEdited = makeChargedOrder($this, 'E2', $this->alsb);
+    $handEdited->charge->update(['fuel_adjustment_percent' => 9]);
+    expect((float) $standard->charge->base_price)->toBe(1_000_000.0);
+
+    Livewire::test(TripStatisticsReport::class, [...REPORT_RANGE, 'activeTab' => 'external'])
+        ->callAction('bulkUpdateCustomer', ['customer_id' => $this->clc->id], ['allFiltered' => true])
+        ->assertHasNoActionErrors();
+
+    $charge = $standard->charge()->first();
+    expect($charge->customer_id)->toBe($this->clc->id)
+        ->and((float) $charge->base_price)->toBe(1_500_000.0)
+        ->and((float) $charge->fuel_adjustment_percent)->toBe(5.0)
+        ->and((float) $handEdited->charge()->first()->fuel_adjustment_percent)->toBe(9.0);
+});
+
+test('bulk customer change clears the old price when the new customer has no rate', function () {
+    setRoutePrice($this->alsb, 1_000_000);
+    $order = makeChargedOrder($this, 'E1', $this->alsb);
+    expect((float) $order->charge->base_price)->toBe(1_000_000.0);
+
+    Livewire::test(TripStatisticsReport::class, [...REPORT_RANGE, 'activeTab' => 'external'])
+        ->callAction('bulkUpdateCustomer', ['customer_id' => $this->clc->id], ['orderIds' => [$order->id]]);
+
+    expect($order->fresh()->customer_id)->toBe($this->clc->id)
+        ->and($order->charge()->first()->base_price)->toBeNull();
+});
+
+test('bulk customer change keeps orders already locked in a billing statement', function () {
+    setRoutePrice($this->alsb, 1_000_000);
+    $order = makeChargedOrder($this, 'E1', $this->alsb);
+    $order->charge()->first()->update(['exported_at' => now()]);
+
+    Livewire::test(TripStatisticsReport::class, [...REPORT_RANGE, 'activeTab' => 'external'])
+        ->callAction('bulkUpdateCustomer', ['customer_id' => $this->clc->id], ['orderIds' => [$order->id]]);
+
+    expect($order->fresh()->customer_id)->toBe($this->alsb->id)
+        ->and($order->charge()->first()->customer_id)->toBe($this->alsb->id);
+});
+
+test('bulk customer change keeps external orders when the user cannot edit charges', function () {
+    $external = ($this->makeOrder)('E1', $this->alsb, $this->nba, OrderType::External);
+    $hhhk = ($this->makeOrder)('A1', $this->alsb, $this->nba);
+    $this->denied = ['Update:TripCharge'];
+
+    Livewire::test(TripStatisticsReport::class, REPORT_RANGE)
+        ->callAction('bulkUpdateCustomer', ['customer_id' => $this->clc->id], ['orderIds' => [$external->id, $hhhk->id]]);
+
+    expect($external->fresh()->customer_id)->toBe($this->alsb->id)
+        ->and($hhhk->fresh()->customer_id)->toBe($this->clc->id);
 });
