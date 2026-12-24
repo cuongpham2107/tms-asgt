@@ -71,12 +71,15 @@ interface Configuration {
     /** false ở lần render đầu: chỉ có khung (tab, bộ lọc, cột), chưa có số liệu. */
     loaded: boolean
     canEditCharges?: boolean
+    canEditOrders?: boolean
     rows: Row[]
     showCharges: boolean
     showChargeableWeight: boolean
     codeLabel: string
     warehouseLabel: string
     emptyMessage: string
+    /** Khoảng ngày đang xem, dùng để bỏ chọn dòng khi đổi ngày. */
+    period: string
     filters: {
         activeTab: string
         search: string
@@ -91,7 +94,7 @@ interface Configuration {
     tabs: { key: string; label: string; count: number; tone: 'info' | 'warning' | 'gray' }[]
     chargeFilters: { key: string; label: string; count: number; tone: 'emerald' | 'amber' }[]
     areaFilters: { id: number; label: string; count: number }[]
-    customers: Record<string, string>
+    customers: { id: number; label: string; count: number }[]
     journeyOptions: { value: string; count: number }[]
     metrics: {
         trips: number
@@ -320,7 +323,7 @@ function Actions({ row, page, canEdit }: { row: Row; page: PageApi; canEdit: boo
 
 function buildColumns(showChargeableWeight: boolean, showCharges: boolean, canEditCharges: boolean): Column[] {
     const columns: Column[] = [
-        { key: 'stt', groupId: 0, label: 'STT', align: 'center', width: 50, sticky: true, extra: 'px-2.5 text-gray-400 font-mono', render: (row) => row.stt },
+        { key: 'stt', groupId: 0, label: 'STT', align: 'center', width: 72, sticky: true, extra: 'px-2.5 text-gray-400 font-mono', render: (row) => row.stt },
         {
             key: 'code',
             groupId: 0,
@@ -636,17 +639,25 @@ function rowTone(row: Row): 'locked' | 'edited' | 'missing' | null {
     return row.charge?.missing ? 'missing' : null
 }
 
+const CHECKBOX_CLASS = 'fi-checkbox-input rounded border-gray-300 text-primary-600 focus:ring-primary-500 dark:border-white/20 dark:bg-white/5'
+
 function RowView({
     row,
     columns,
     stickyMap,
     page,
+    selected,
+    onToggle,
 }: {
     row: Row
     columns: Column[]
     stickyMap: Map<string, StickyInfo>
     page: PageApi
+    selected: boolean
+    /** Không có thì người xem không được sửa đơn: cột STT chỉ hiện số. */
+    onToggle?: (orderId: number) => void
 }) {
+    const orderId = row.orderId
     const tone = rowTone(row)
     const isClickable = Boolean(row.orderId)
 
@@ -713,7 +724,20 @@ function RowView({
                             .join(' ')}
                         style={columnStyle(column, sticky)}
                     >
-                        {column.render(row, page)}
+                        {column.key === 'stt' && onToggle && orderId ? (
+                            <label className="inline-flex cursor-pointer items-center gap-1.5" data-no-row-click="true">
+                                <input
+                                    type="checkbox"
+                                    className={CHECKBOX_CLASS}
+                                    aria-label={`Chọn đơn ${row.code ?? orderId}`}
+                                    checked={selected}
+                                    onChange={() => onToggle(orderId)}
+                                />
+                                {column.render(row, page)}
+                            </label>
+                        ) : (
+                            column.render(row, page)
+                        )}
                     </td>
                 )
             })}
@@ -1080,6 +1104,38 @@ function TripStatistics({ configuration, wire }: { configuration: Snapshot<Confi
 
     const { metrics, pagination, filters } = configuration
 
+    // Đơn đang tích (giữ khi chuyển trang / sắp xếp). Đổi bộ lọc thì bỏ chọn, tránh sửa nhầm đơn không còn thấy trên bảng.
+    const canSelect = configuration.canEditOrders === true && filters.activeTab !== 'empty'
+    const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set())
+    const filterKey = JSON.stringify([
+        configuration.period,
+        filters.activeTab,
+        filters.search,
+        filters.customerId,
+        filters.areaId,
+        filters.journeys,
+        filters.vehicleOwner,
+        filters.chargeStatus,
+    ])
+
+    useEffect(() => setSelectedIds(new Set()), [filterKey])
+
+    useEffect(() => {
+        const clear = () => setSelectedIds(new Set())
+        window.addEventListener('trip-statistics-selection-saved', clear)
+
+        return () => window.removeEventListener('trip-statistics-selection-saved', clear)
+    }, [])
+
+    const pageOrderIds = configuration.rows.flatMap((row) => (row.orderId ? [row.orderId] : []))
+    const isPageSelected = pageOrderIds.length > 0 && pageOrderIds.every((id) => selectedIds.has(id))
+
+    const toggleOrder = (orderId: number) =>
+        setSelectedIds((prev) => (prev.has(orderId) ? new Set([...prev].filter((id) => id !== orderId)) : new Set([...prev, orderId])))
+
+    const togglePage = () =>
+        setSelectedIds((prev) => (isPageSelected ? new Set([...prev].filter((id) => !pageOrderIds.includes(id))) : new Set([...prev, ...pageOrderIds])))
+
     return (
         <div className={`w-full space-y-3 transition-opacity ${busy ? 'pointer-events-none opacity-60' : ''}`}>
             {/* Hàng 1: Tab theo loại hình + Số liệu tổng hợp */}
@@ -1188,9 +1244,9 @@ function TripStatistics({ configuration, wire }: { configuration: Snapshot<Confi
                         onChange={(value) => run(() => page.$set('customerId', value === '' ? null : Number(value), true))}
                     >
                         <option value="">Tất cả khách hàng</option>
-                        {Object.entries(configuration.customers).map(([id, code]) => (
-                            <option key={id} value={id}>
-                                {code}
+                        {configuration.customers.map((customer) => (
+                            <option key={customer.id} value={customer.id}>
+                                {configuration.loaded ? `${customer.label} (${count(customer.count)})` : customer.label}
                             </option>
                         ))}
                     </SelectInput>
@@ -1301,6 +1357,33 @@ function TripStatistics({ configuration, wire }: { configuration: Snapshot<Confi
                 </div>
             </div>
 
+            {canSelect && selectedIds.size > 0 && (
+                <div className="flex flex-wrap items-center gap-3 rounded-lg bg-primary-50 px-4 py-2 text-xs text-gray-700 ring-1 ring-primary-600/20 dark:bg-primary-500/10 dark:text-gray-200">
+                    <span>
+                        Đã chọn <b className="font-semibold">{count(selectedIds.size)}</b> đơn
+                    </span>
+                    <button
+                        type="button"
+                        className="cursor-pointer rounded-lg bg-primary-600 px-3 py-1.5 font-semibold text-white shadow-xs hover:bg-primary-500"
+                        onClick={() => run(() => page.mountAction('bulkUpdateArea', { orderIds: [...selectedIds] }))}
+                    >
+                        Đổi khu vực
+                    </button>
+                    {pagination.total > selectedIds.size && (
+                        <button
+                            type="button"
+                            className="cursor-pointer font-medium text-primary-600 hover:underline dark:text-primary-400"
+                            onClick={() => run(() => page.mountAction('bulkUpdateArea', { allFiltered: true }))}
+                        >
+                            Đổi khu vực cho tất cả {count(pagination.total)} đơn đang lọc
+                        </button>
+                    )}
+                    <button type="button" className="ms-auto cursor-pointer text-gray-500 hover:underline dark:text-gray-400" onClick={() => setSelectedIds(new Set())}>
+                        Bỏ chọn
+                    </button>
+                </div>
+            )}
+
             {/* Bảng */}
             <div className="relative overflow-hidden rounded-xl bg-white shadow-xs ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10">
                 <div className="dispatch-table-container relative overflow-auto">
@@ -1347,6 +1430,17 @@ function TripStatistics({ configuration, wire }: { configuration: Snapshot<Confi
                                                         <span className="text-[10px] text-white/40 group-hover/th:text-white/80">⇅</span>
                                                     )}
                                                 </span>
+                                            ) : column.key === 'stt' && canSelect ? (
+                                                <label className="inline-flex cursor-pointer items-center gap-1.5">
+                                                    <input
+                                                        type="checkbox"
+                                                        className={CHECKBOX_CLASS}
+                                                        aria-label="Chọn tất cả đơn trên trang này"
+                                                        checked={isPageSelected}
+                                                        onChange={togglePage}
+                                                    />
+                                                    {label}
+                                                </label>
                                             ) : (
                                                 label
                                             )}
@@ -1374,7 +1468,15 @@ function TripStatistics({ configuration, wire }: { configuration: Snapshot<Confi
                                 </tr>
                             ) : (
                                 configuration.rows.map((row) => (
-                                    <RowView key={row.key} row={row} columns={visibleColumns} stickyMap={stickyMap} page={page} />
+                                    <RowView
+                                        key={row.key}
+                                        row={row}
+                                        columns={visibleColumns}
+                                        stickyMap={stickyMap}
+                                        page={page}
+                                        selected={row.orderId !== null && selectedIds.has(row.orderId)}
+                                        onToggle={canSelect ? toggleOrder : undefined}
+                                    />
                                 ))
                             )}
                         </tbody>

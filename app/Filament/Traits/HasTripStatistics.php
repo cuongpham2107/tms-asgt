@@ -32,13 +32,13 @@ trait HasTripStatistics
 
     /**
      * Key cache theo bộ lọc (không theo người xem: dữ liệu như nhau với mọi người).
+     * Không gồm khách hàng: cache giữ dòng của mọi khách để ô lọc biết khách nào có đơn.
      */
     protected function getBaseRowsCacheKey(): string
     {
         $filterHash = md5(json_encode([
             $this->startDate,
             $this->endDate,
-            $this->customerId,
             $this->vehicleOwner,
             $this->search,
         ]));
@@ -132,8 +132,9 @@ trait HasTripStatistics
     /**
      * @return Collection<int, Trip>
      */
-    public function getFilteredTrips(): Collection
+    public function getFilteredTrips(bool $filterByCustomer = true): Collection
     {
+        $customerId = $filterByCustomer ? $this->customerId : null;
         $dateFrom = $this->startDate ? Carbon::parse($this->startDate)->startOfDay() : null;
         $dateTo = $this->endDate ? Carbon::parse($this->endDate)->endOfDay() : null;
         $search = trim((string) $this->search);
@@ -167,8 +168,8 @@ trait HasTripStatistics
             ->when($this->vehicleOwner !== 'all', function (Builder $q): Builder {
                 return $q->whereHas('vehicle', fn ($v) => $v->where('type', $this->vehicleOwner));
             })
-            ->when(filled($this->customerId), function (Builder $q): Builder {
-                return $q->whereHas('orders', fn ($o) => $o->where('customer_id', $this->customerId));
+            ->when(filled($customerId), function (Builder $q) use ($customerId): Builder {
+                return $q->whereHas('orders', fn ($o) => $o->where('customer_id', $customerId));
             })
             ->orderByRaw('COALESCE(trips.completed_at, trips.started_at, trips.created_at) desc');
 
@@ -187,7 +188,7 @@ trait HasTripStatistics
             ])
             ->when($dateFrom || $dateTo, fn (Builder $q): Builder => $this->applyUnassignedOrderLoadingWindow($q, $dateFrom, $dateTo))
             ->when(filled($search), fn (Builder $q): Builder => $this->applyTripStatsOrderSearch($q, $search))
-            ->when(filled($this->customerId), fn ($q) => $q->where('customer_id', $this->customerId));
+            ->when(filled($customerId), fn ($q) => $q->where('customer_id', $customerId));
 
         $unassignedOrders = $unassignedOrdersQuery->get();
 
@@ -278,6 +279,22 @@ trait HasTripStatistics
      */
     public function getBaseFilteredRows(): Collection
     {
+        $rows = $this->rowsOfAllCustomers();
+
+        if (! filled($this->customerId)) {
+            return $rows;
+        }
+
+        return $rows->filter(fn (array $row): bool => (string) ($row['customer_id'] ?? '') === (string) $this->customerId)->values();
+    }
+
+    /**
+     * Dòng theo ngày, xe và từ khóa, chưa lọc khách hàng (đọc từ cache nếu có).
+     *
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function rowsOfAllCustomers(): Collection
+    {
         if ($this->cachedBaseRows !== null) {
             return $this->cachedBaseRows;
         }
@@ -297,13 +314,13 @@ trait HasTripStatistics
     }
 
     /**
-     * Dựng dòng thống kê theo bộ lọc hiện tại (không đọc / ghi cache), ngày giờ đã chuyển sang chuỗi để lưu cache.
+     * Dựng dòng thống kê của mọi khách hàng theo bộ lọc hiện tại (không đọc / ghi cache), ngày giờ đã chuyển sang chuỗi để lưu cache.
      *
      * @return Collection<int, array<string, mixed>>
      */
     private function buildBaseRows(): Collection
     {
-        $trips = $this->getFilteredTrips();
+        $trips = $this->getFilteredTrips(filterByCustomer: false);
 
         /** @var TripExcelExportService $exportService */
         $exportService = app(TripExcelExportService::class);
@@ -333,14 +350,7 @@ trait HasTripStatistics
             })->values();
         }
 
-        // 1. Lọc theo Khách hàng
-        if (filled($this->customerId)) {
-            $rows = $rows->filter(function (array $row): bool {
-                return (string) ($row['customer_id'] ?? '') === (string) $this->customerId;
-            })->values();
-        }
-
-        // 2. Lọc theo Quản lý xe (Xe công ty / Xe thuê)
+        // 1. Lọc theo Quản lý xe (Xe công ty / Xe thuê)
         if ($this->vehicleOwner !== 'all') {
             $rows = $rows->filter(function (array $row): bool {
                 $targetOwner = $this->vehicleOwner === 'company' ? 'Xe công ty' : 'Xe thuê';
@@ -349,7 +359,7 @@ trait HasTripStatistics
             })->values();
         }
 
-        // 3. Lọc theo Từ khóa tìm kiếm
+        // 2. Lọc theo Từ khóa tìm kiếm
         if (filled($this->search)) {
             $query = mb_strtolower(trim($this->search));
             $rows = $rows->filter(function (array $row) use ($query): bool {
@@ -624,12 +634,52 @@ trait HasTripStatistics
     }
 
     /**
+     * Chỉ các khách có chuyến trong khoảng ngày, tab và khu vực đang xem, kèm số chuyến.
+     * Khách đang chọn luôn có mặt (kể cả 0 chuyến) để ô lọc không bị trống.
+     *
+     * @return list<array{id: int, label: string, count: int}>
+     */
+    public function getCustomerFilters(bool $withCounts = true): array
+    {
+        $counts = $withCounts
+            ? $this->filterRowsByArea($this->rowsOfTab($this->rowsOfAllCustomers(), $this->activeTab ?: $this->serviceType))
+                ->filter(fn (array $row): bool => filled($row['customer_id'] ?? null))
+                ->groupBy('customer_id')
+                ->map(fn (Collection $group): int => $group->pluck('trip_id')->unique()->count())
+            : collect();
+
+        $customerIds = $counts->keys()->push($this->customerId)->filter()->unique();
+
+        if ($customerIds->isEmpty()) {
+            return [];
+        }
+
+        return Customer::query()
+            ->whereIn('id', $customerIds)
+            ->orderBy('code')
+            ->get(['id', 'code', 'name'])
+            ->map(fn (Customer $customer): array => [
+                'id' => $customer->id,
+                'label' => (string) ($customer->code ?: $customer->name),
+                'count' => (int) $counts->get($customer->id, 0),
+            ])
+            ->all();
+    }
+
+    /**
      * @return Collection<int, array<string, mixed>>
      */
     private function rowsForTabWithoutArea(string $target): Collection
     {
-        $rows = $this->getBaseFilteredRows();
+        return $this->rowsOfTab($this->getBaseFilteredRows(), $target);
+    }
 
+    /**
+     * @param  Collection<int, array<string, mixed>>  $rows
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function rowsOfTab(Collection $rows, string $target): Collection
+    {
         return match ($target) {
             'HHHK' => $rows->filter(fn (array $row): bool => $row['service_type'] === 'HHHK')->values(),
             'external' => $rows->filter(fn (array $row): bool => $row['service_type'] === 'Hàng ngoài')->values(),
@@ -851,20 +901,6 @@ trait HasTripStatistics
             $currentPage,
             ['path' => request()->url(), 'query' => request()->query()]
         );
-    }
-
-    /**
-     * @return array<int, string>
-     */
-    public function getCustomerOptions(): array
-    {
-        return Cache::remember('trip_stats_customer_options', 300, function (): array {
-            return Customer::query()
-                ->where('is_active', true)
-                ->orderBy('code')
-                ->pluck('code', 'id')
-                ->toArray();
-        });
     }
 
     /**

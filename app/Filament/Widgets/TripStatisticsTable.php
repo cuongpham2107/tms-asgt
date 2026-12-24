@@ -106,7 +106,9 @@ class TripStatisticsTable extends Widget
         return [
             'loaded' => $isReady,
             'canEditCharges' => auth()->user()?->can('Update:TripCharge') ?? false,
+            'canEditOrders' => auth()->user()?->can('Update:Order') ?? false,
             ...$this->getReactTableConfiguration($paginator),
+            'period' => "{$this->startDate}|{$this->endDate}",
             'filters' => [
                 'activeTab' => $this->activeTab,
                 'search' => (string) $this->search,
@@ -129,7 +131,7 @@ class TripStatisticsTable extends Widget
                     ['key' => 'locked', 'label' => 'Đã xuất bảng kê (khoá)', 'count' => $chargeCounts['locked'], 'tone' => 'emerald'],
                     ['key' => 'missing', 'label' => 'Chưa có giá', 'count' => $chargeCounts['missing'], 'tone' => 'amber'],
                 ],
-            'customers' => $this->getCustomerOptions(),
+            'customers' => $this->getCustomerFilters(withCounts: $isReady),
             'journeyOptions' => $isReady ? $this->getJourneyOptions() : [],
             'areaFilters' => $isReady
                 ? $this->getAreaFilters()

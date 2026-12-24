@@ -2291,7 +2291,7 @@ test('switching date presets reuses the shared rows cache instead of clearing it
     $this->artisan('trip-stats:warm-cache')->assertSuccessful();
 
     [$start, $end] = TripStatisticsReport::presetDates('last7days');
-    $key = 'trip_stats_rows_'.md5(json_encode([$start, $end, null, 'all', null]));
+    $key = 'trip_stats_rows_'.md5(json_encode([$start, $end, 'all', null]));
     expect(Cache::has($key))->toBeTrue();
 
     // Người dùng khác bấm nút ngày: cache dùng chung vẫn còn, không bị xoá
@@ -2302,7 +2302,7 @@ test('switching date presets reuses the shared rows cache instead of clearing it
 
     foreach (array_keys(TripStatisticsReport::DATE_PRESETS) as $preset) {
         [$presetStart, $presetEnd] = TripStatisticsReport::presetDates($preset);
-        expect(Cache::has('trip_stats_rows_'.md5(json_encode([$presetStart, $presetEnd, null, 'all', null]))))->toBeTrue();
+        expect(Cache::has('trip_stats_rows_'.md5(json_encode([$presetStart, $presetEnd, 'all', null]))))->toBeTrue();
     }
 
     Carbon::setTestNow();
