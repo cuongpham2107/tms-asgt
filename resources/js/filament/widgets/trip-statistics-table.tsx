@@ -708,10 +708,14 @@ function RowView({
         <tr className={rowClass} onClick={handleRowClick}>
             {columns.map((column) => {
                 const sticky = stickyMap.get(column.key)
+                // Nhấn chỗ nào trong ô STT cũng là tích chọn (ô tích chỉ hiển thị trạng thái), không mở form sửa.
+                const toggle = column.key === 'stt' && onToggle && orderId ? () => onToggle(orderId) : undefined
 
                 return (
                     <td
                         key={column.key}
+                        data-no-row-click={toggle ? 'true' : undefined}
+                        onClick={toggle}
                         className={[
                             'py-2 border-r border-gray-100 dark:border-white/5',
                             sticky ? `sticky z-10 ${stickyBg} ${stickyHoverBg}` : '',
@@ -719,22 +723,23 @@ function RowView({
                             alignmentClass(column.align),
                             column.extra ?? 'px-3',
                             column.cellClassName?.(row) ?? '',
+                            toggle ? 'cursor-pointer select-none' : '',
                         ]
                             .filter(Boolean)
                             .join(' ')}
                         style={columnStyle(column, sticky)}
                     >
-                        {column.key === 'stt' && onToggle && orderId ? (
-                            <label className="inline-flex cursor-pointer items-center gap-1.5" data-no-row-click="true">
+                        {toggle ? (
+                            <span className="inline-flex items-center gap-1.5">
                                 <input
                                     type="checkbox"
                                     className={CHECKBOX_CLASS}
                                     aria-label={`Chọn đơn ${row.code ?? orderId}`}
                                     checked={selected}
-                                    onChange={() => onToggle(orderId)}
+                                    readOnly
                                 />
                                 {column.render(row, page)}
-                            </label>
+                            </span>
                         ) : (
                             column.render(row, page)
                         )}
@@ -1358,7 +1363,8 @@ function TripStatistics({ configuration, wire }: { configuration: Snapshot<Confi
             </div>
 
             {canSelect && selectedIds.size > 0 && (
-                <div className="flex flex-wrap items-center gap-3 rounded-lg bg-primary-50 px-4 py-2 text-xs text-gray-700 ring-1 ring-primary-600/20 dark:bg-primary-500/10 dark:text-gray-200">
+                // Nổi ở cuối màn hình: không đẩy bảng xuống, nên tích liên tiếp không bị lệch dòng.
+                <div className="fixed bottom-6 left-1/2 z-30 flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-wrap items-center gap-3 rounded-xl bg-white px-4 py-2.5 text-xs text-gray-700 shadow-lg ring-1 ring-primary-600/30 dark:bg-gray-800 dark:text-gray-200">
                     <span>
                         Đã chọn <b className="font-semibold">{count(selectedIds.size)}</b> đơn
                     </span>
@@ -1415,11 +1421,11 @@ function TripStatistics({ configuration, wire }: { configuration: Snapshot<Confi
                                                 alignmentClass(column.align),
                                                 column.titleClassName ?? '',
                                                 column.key === 'code' ? 'truncate' : '',
-                                                sortable ? 'group/th cursor-pointer select-none transition hover:bg-white/10' : '',
+                                                sortable || (column.key === 'stt' && canSelect) ? 'group/th cursor-pointer select-none transition hover:bg-white/10' : '',
                                             ]
                                                 .filter(Boolean)
                                                 .join(' ')}
-                                            onClick={sortable ? () => run(() => page.sortTable(column.key)) : undefined}
+                                            onClick={sortable ? () => run(() => page.sortTable(column.key)) : column.key === 'stt' && canSelect ? togglePage : undefined}
                                         >
                                             {sortable ? (
                                                 <span className="inline-flex items-center justify-center gap-1">
@@ -1431,16 +1437,16 @@ function TripStatistics({ configuration, wire }: { configuration: Snapshot<Confi
                                                     )}
                                                 </span>
                                             ) : column.key === 'stt' && canSelect ? (
-                                                <label className="inline-flex cursor-pointer items-center gap-1.5">
+                                                <span className="inline-flex cursor-pointer select-none items-center gap-1.5">
                                                     <input
                                                         type="checkbox"
                                                         className={CHECKBOX_CLASS}
                                                         aria-label="Chọn tất cả đơn trên trang này"
                                                         checked={isPageSelected}
-                                                        onChange={togglePage}
+                                                        readOnly
                                                     />
                                                     {label}
-                                                </label>
+                                                </span>
                                             ) : (
                                                 label
                                             )}
