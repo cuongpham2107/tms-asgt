@@ -14,6 +14,7 @@ use App\Services\Export\TripExcelExportService;
 use Carbon\Carbon;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator as LengthAwarePaginatorContract;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
@@ -29,6 +30,23 @@ trait HasTripStatistics
 
     /** Giây giữ dòng thống kê trong cache; job trip-stats:warm-cache làm mới các khoảng ngày mặc định 2 phút một lần. */
     public const BASE_ROWS_CACHE_SECONDS = 180;
+
+    /** Số chuyến nạp mỗi lượt khi dựng dòng thống kê: cả tháng nạp một lần tốn hơn 400 MB, dễ vượt memory_limit. */
+    private const BASE_ROWS_TRIP_CHUNK = 500;
+
+    /** Quan hệ cần nạp sẵn để dựng dòng thống kê của chuyến. */
+    private const TRIP_ROW_RELATIONS = [
+        'vehicle',
+        'driver',
+        'orders.customer',
+        'orders.area',
+        'orders.pickupLocation',
+        'orders.deliveryPoints.location',
+        'orders.tripCheckpoints.deliveryPoint.location',
+        'checkpoints.deliveryPoint.location',
+        'startLocation.area',
+        'endLocation.area',
+    ];
 
     /**
      * Key cache theo bộ lọc (không theo người xem: dữ liệu như nhau với mọi người).
@@ -134,25 +152,24 @@ trait HasTripStatistics
      */
     public function getFilteredTrips(bool $filterByCustomer = true): Collection
     {
+        return $this->filteredTripsQuery($filterByCustomer)
+            ->with(self::TRIP_ROW_RELATIONS)
+            ->get()
+            ->merge($this->unassignedOrderTrips($filterByCustomer));
+    }
+
+    /**
+     * @return Builder<Trip>
+     */
+    private function filteredTripsQuery(bool $filterByCustomer): Builder
+    {
         $customerId = $filterByCustomer ? $this->customerId : null;
         $dateFrom = $this->startDate ? Carbon::parse($this->startDate)->startOfDay() : null;
         $dateTo = $this->endDate ? Carbon::parse($this->endDate)->endOfDay() : null;
         $search = trim((string) $this->search);
 
-        $tripsQuery = Trip::query()
+        return Trip::query()
             ->where('trips.status', TripStatus::Completed)
-            ->with([
-                'vehicle',
-                'driver',
-                'orders.customer',
-                'orders.area',
-                'orders.pickupLocation',
-                'orders.deliveryPoints.location',
-                'orders.tripCheckpoints.deliveryPoint.location',
-                'checkpoints.deliveryPoint.location',
-                'startLocation.area',
-                'endLocation.area',
-            ])
             ->when($dateFrom || $dateTo, fn (Builder $q): Builder => $this->applyTripStatsLoadingWindow($q, $dateFrom, $dateTo))
             ->when(filled($search), function (Builder $q) use ($search): Builder {
                 return $q->where(function (Builder $sub) use ($search): void {
@@ -172,10 +189,20 @@ trait HasTripStatistics
                 return $q->whereHas('orders', fn ($o) => $o->where('customer_id', $customerId));
             })
             ->orderByRaw('COALESCE(trips.completed_at, trips.started_at, trips.created_at) desc');
+    }
 
-        $trips = $tripsQuery->get();
+    /**
+     * Đơn đã hoàn thành nhưng chưa gán chuyến, bọc thành chuyến ảo để vẫn hiện trên bảng.
+     *
+     * @return Collection<int, Trip>
+     */
+    private function unassignedOrderTrips(bool $filterByCustomer): Collection
+    {
+        $customerId = $filterByCustomer ? $this->customerId : null;
+        $dateFrom = $this->startDate ? Carbon::parse($this->startDate)->startOfDay() : null;
+        $dateTo = $this->endDate ? Carbon::parse($this->endDate)->endOfDay() : null;
+        $search = trim((string) $this->search);
 
-        // Lấy thêm các orders chưa gán trip (nếu có) đã hoàn thành
         $unassignedOrdersQuery = Order::query()
             ->whereNull('trip_id')
             ->where('status', OrderStatus::Completed)
@@ -194,9 +221,8 @@ trait HasTripStatistics
 
         /** @var TripExcelExportService $exportService */
         $exportService = app(TripExcelExportService::class);
-        $syntheticTrips = $exportService->convertOrdersToTripsCollection($unassignedOrders);
 
-        return $trips->merge($syntheticTrips);
+        return $exportService->convertOrdersToTripsCollection($unassignedOrders);
     }
 
     /**
@@ -320,8 +346,36 @@ trait HasTripStatistics
      */
     private function buildBaseRows(): Collection
     {
-        $trips = $this->getFilteredTrips(filterByCustomer: false);
+        $rows = [];
 
+        foreach ($this->filteredTripsQuery(filterByCustomer: false)->pluck('trips.id')->chunk(self::BASE_ROWS_TRIP_CHUNK) as $tripIds) {
+            $positions = $tripIds->flip();
+            $trips = Trip::query()
+                ->with(self::TRIP_ROW_RELATIONS)
+                ->whereKey($tripIds->all())
+                ->get()
+                ->sortBy(fn (Trip $trip): int => $positions[$trip->id])
+                ->values();
+
+            array_push($rows, ...$this->baseRowsOfTrips($trips));
+
+            // Chuyến ↔ đơn tham chiếu vòng nên PHP không tự giải phóng ngay khi hết dùng.
+            unset($trips);
+            gc_collect_cycles();
+        }
+
+        // merge() vào Eloquent Collection rỗng để gộp chuyến ảo giống getFilteredTrips().
+        array_push($rows, ...$this->baseRowsOfTrips((new EloquentCollection)->merge($this->unassignedOrderTrips(filterByCustomer: false))));
+
+        return collect($rows);
+    }
+
+    /**
+     * @param  Collection<int, Trip>  $trips
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function baseRowsOfTrips(Collection $trips): Collection
+    {
         /** @var TripExcelExportService $exportService */
         $exportService = app(TripExcelExportService::class);
         $rows = $exportService->getTripSummaryRows($trips);

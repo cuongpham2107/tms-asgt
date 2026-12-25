@@ -2307,3 +2307,26 @@ test('switching date presets reuses the shared rows cache instead of clearing it
 
     Carbon::setTestNow();
 });
+
+test('rows of a range larger than one load batch are complete and stay in newest first order', function () {
+    $tripCount = 520;
+    $latest = Carbon::parse('2026-11-20 20:00:00');
+    Trip::insert(collect(range(1, $tripCount))->map(fn (int $i): array => [
+        'trip_code' => sprintf('TRIP-BATCH-%04d', $i),
+        'vehicle_id' => $this->vehicle->id,
+        'driver_id' => $this->driver->id,
+        'status' => TripStatus::Completed->value,
+        'started_at' => $latest->copy()->subMinutes($i),
+        'completed_at' => $latest->copy()->subMinutes($i),
+    ])->all());
+
+    $codes = Livewire::test(TripStatisticsReport::class, ['startDate' => '2026-11-20', 'endDate' => '2026-11-20'])
+        ->instance()
+        ->getBaseFilteredRows()
+        ->pluck('code')
+        ->filter(fn (string $code): bool => str_starts_with($code, 'TRIP-BATCH-'))
+        ->values()
+        ->all();
+
+    expect($codes)->toBe(array_map(fn (int $i): string => sprintf('TRIP-BATCH-%04d', $i), range(1, $tripCount)));
+});
