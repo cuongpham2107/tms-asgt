@@ -245,7 +245,7 @@ class BillingStatementExporter
             'total' => $charge === null ? null : (float) $charge->total,
             'note' => $notes,
             '_unmapped' => $unmapped,
-            '_free_minutes' => (int) ($waits['free_unloading'] ?? 0),
+            '_free_minutes' => $waits['free_unloading_by_point'] ?? [],
         ];
     }
 
@@ -301,7 +301,7 @@ class BillingStatementExporter
                 'unload_date' => $unloaded?->copy()->startOfDay(),
                 'duration_travel' => $travel,
                 'duration_unloading' => $unloading,
-                'wait_unloading' => $unloading === null ? null : max(0, $unloading - $values['_free_minutes']),
+                'wait_unloading' => $unloading === null ? null : max(0, $unloading - ($values['_free_minutes'][$point->id] ?? 0)),
             ];
 
             $rows[] = $index === 0 ? [...$values, ...$pointValues] : $pointValues;

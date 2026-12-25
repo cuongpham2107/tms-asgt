@@ -24,6 +24,7 @@ use App\Models\OrderDeliveryPoint;
 use App\Models\Trip;
 use App\Models\TripCheckpoint;
 use App\Models\User;
+use App\Models\WaitingFeeRate;
 use App\Services\Billing\OrderChargeCalculator;
 use App\Services\Billing\TravelTimeFormula;
 use App\Services\Export\BillingStatement\BillingStatementExporter;
@@ -916,6 +917,12 @@ class TripStatisticsReport extends Page
                         // Số thuần (bỏ ".00" của cột decimal) để mask tiền hiển thị "1,300,000".
                         'base_price' => $charge->base_price === null ? null : (float) $charge->base_price,
                         'waiting_fee' => (float) $charge->waiting_fee,
+                        'waiting_modes' => [
+                            'loading' => $charge->loadingWaitingMode(),
+                            'unloading' => $order?->deliveryPoints
+                                ->mapWithKeys(fn (OrderDeliveryPoint $dp): array => [$dp->id => $charge->unloadingWaitingMode($dp->id)])
+                                ->all() ?? [],
+                        ],
                         'fees' => $this->feeRowsForForm($charge),
                     ];
                 }
@@ -1077,6 +1084,9 @@ class TripStatisticsReport extends Page
             if (array_key_exists('surcharge_type', $formData)) {
                 $updates['surcharge_type'] = (string) ($formData['surcharge_type'] ?? '');
             }
+            if (array_key_exists('waiting_modes', $formData)) {
+                $updates['waiting_modes'] = $formData['waiting_modes'];
+            }
             if (array_key_exists('is_return_trip', $formData)) {
                 $updates['is_return_trip'] = (bool) ($formData['is_return_trip'] ?? false);
             }
@@ -1194,6 +1204,7 @@ class TripStatisticsReport extends Page
         'fuel_adjustment_percent',
         'waiting_minutes',
         'waiting_fee',
+        'waiting_modes',
         'vat_percent',
         'note',
     ];
@@ -2084,18 +2095,18 @@ class TripStatisticsReport extends Page
     }
 
     /**
-     * Phút hạ hàng tính phí giờ chờ theo form (= chờ vào kho + hạ hàng). Nhiều điểm trả → mảng theo từng điểm;
+     * Phút hạ hàng tính phí giờ chờ theo form (= chờ vào kho + hạ hàng). Nhiều điểm trả → mảng theo id điểm trả;
      * một điểm thiếu mốc Đến nơi / Hạ hàng → null để máy tính phí tự lấy theo dữ liệu đã lưu.
      *
      * @param  Collection<int, OrderDeliveryPoint>  $deliveryPoints
-     * @return int|list<int>|null
+     * @return int|array<int, int>|null
      */
     private function formBillableUnloading(Get $get, ?Order $order, Collection $deliveryPoints): int|array|null
     {
         $legs = $this->formDeliveryLegs($get, $order, $deliveryPoints);
 
         if ($deliveryPoints->count() > 1) {
-            return array_column($legs, 'billable_unloading');
+            return array_combine($deliveryPoints->pluck('id')->all(), array_column($legs, 'billable_unloading'));
         }
 
         return ($get('summary_arrived_at') && $get('summary_unloaded_at')) ? $legs[0]['billable_unloading'] : null;
@@ -2132,6 +2143,7 @@ class TripStatisticsReport extends Page
             'chargeable_tonnage' => is_numeric($get('chargeable_tonnage')) ? $get('chargeable_tonnage') : null,
             'delivery_notes' => $get('delivery_notes') ?? [],
             'freight_rate_id' => $get('freight_rate_id') ?: null,
+            'waiting_modes' => $get('waiting_modes'),
         ])->unsetRelation('freightRate');
     }
 
@@ -2170,6 +2182,18 @@ class TripStatisticsReport extends Page
 
             return $calculator->explainWaiting($order, $draft, $loading, $unloading);
         };
+
+        // Chỉ hiện khi khách có giá chờ riêng cho cả nổ máy và không nổ máy.
+        $waitingModeSelect = fn (string $name): Select => Select::make($name)
+            ->label('Kiểu chờ')
+            ->options(Arr::only(WaitingFeeRate::MODE_LABELS, [WaitingFeeRate::MODE_ENGINE_ON, WaitingFeeRate::MODE_ENGINE_OFF]))
+            ->placeholder('Chưa chọn')
+            ->helperText(fn (Get $get): ?string => blank($get($name)) ? 'Chưa chọn, đang tạm tính theo cách cũ' : null)
+            ->columnSpanFull()
+            ->visible(fn (Get $get): bool => $charge !== null && (bool) $order?->isExternal()
+                && $calculator->hasEngineWaitingModes($order, $this->waitingDraft($get, $charge)))
+            ->live()
+            ->afterStateUpdated($refreshWaiting);
 
         $cargoType = $order?->cargo_type ?? CargoType::tryFrom((string) $charge?->cargo_type);
         $orderNote = filled($order?->notes)
@@ -2293,6 +2317,7 @@ class TripStatisticsReport extends Page
                     ->native()
                     ->live(onBlur: true)
                     ->afterStateUpdated($refreshWaiting),
+                ...($dp === null ? [] : [$waitingModeSelect("waiting_modes.unloading.{$dp->id}")]),
                 Placeholder::make('summary_single_durations')
                     ->hiddenLabel()
                     ->columnSpanFull()
@@ -2370,6 +2395,7 @@ class TripStatisticsReport extends Page
                         ->native()
                         ->live(onBlur: true)
                         ->afterStateUpdated($refreshWaiting),
+                    $waitingModeSelect("waiting_modes.unloading.{$dp->id}"),
                     Placeholder::make("dp_{$dp->id}_durations")
                         ->hiddenLabel()
                         ->columnSpanFull()
@@ -2483,6 +2509,7 @@ class TripStatisticsReport extends Page
                         ->live(onBlur: true)
                         ->afterStateUpdated($refreshWaiting),
                 ]),
+                $waitingModeSelect('waiting_modes.loading'),
                 Placeholder::make('summary_loading_duration')
                     ->hiddenLabel()
                     ->columnSpanFull()

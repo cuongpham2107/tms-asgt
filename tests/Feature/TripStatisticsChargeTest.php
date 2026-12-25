@@ -678,3 +678,48 @@ test('charge modal opens cleanly when order has an out-of-range chargeable_weigh
 
     expect($charge->chargeable_tonnage)->toBeNull();
 });
+
+test('accountant picks the engine mode of each stop and the fee updates and is saved', function () {
+    foreach ([[WaitingFeeRate::MODE_ENGINE_ON, 100_000, 30], [WaitingFeeRate::MODE_ENGINE_OFF, 50_000, 60]] as [$mode, $fee, $free]) {
+        WaitingFeeRate::create([
+            'customer_id' => $this->customer->id,
+            'surcharge_type' => 'Hàng lạnh',
+            'waiting_mode' => $mode,
+            'fee_block_minutes' => 60,
+            'grace_minutes' => 0,
+            'tiers' => [['tonnage' => 1.25, 'fee' => $fee, 'free_minutes' => $free]],
+        ]);
+    }
+    $this->charge->update(['surcharge_type' => 'Hàng lạnh', 'chargeable_tonnage' => 1.25, 'waiting_fee' => 77_000]);
+    $point = $this->order->deliveryPoints()->value('id');
+    foreach ([
+        [CheckpointType::ArrivedPickup, '2026-10-21 08:00:00', null],
+        [CheckpointType::LeftPickup, '2026-10-21 10:00:00', null],
+        [CheckpointType::ArrivedDelivery, '2026-10-21 11:00:00', $point],
+        [CheckpointType::Completed, '2026-10-21 12:30:00', $point],
+    ] as [$type, $at, $pointId]) {
+        TripCheckpoint::create(['trip_id' => $this->trip->id, 'order_id' => $this->order->id, 'delivery_point_id' => $pointId, 'checkpoint_type' => $type, 'occurred_at' => Carbon::parse($at)]);
+    }
+    $fee = fn ($page): float => (float) str_replace(',', '', (string) $page->get('mountedActions.0.data.waiting_fee'));
+
+    $page = ($this->page)()
+        ->mountAction('editCharge', arguments: ['orderId' => $this->order->id])
+        ->assertMountedActionModalSee('Chưa chọn, đang tạm tính theo cách cũ');
+    // Chỉ mở modal thì phí đã sửa tay còn nguyên.
+    expect($fee($page))->toBe(77_000.0);
+
+    $page->set('mountedActions.0.data.waiting_modes.loading', WaitingFeeRate::MODE_ENGINE_OFF)
+        ->set("mountedActions.0.data.waiting_modes.unloading.{$point}", WaitingFeeRate::MODE_ENGINE_ON);
+    expect($fee($page))->toBe(150_000.0);
+
+    $page->callMountedAction()->assertHasNoFormErrors();
+    $charge = $this->charge->fresh();
+    expect((float) $charge->waiting_fee)->toBe(150_000.0)
+        ->and($charge->waiting_modes)->toBe(['loading' => WaitingFeeRate::MODE_ENGINE_OFF, 'unloading' => [$point => WaitingFeeRate::MODE_ENGINE_ON]]);
+});
+
+test('engine mode choice is hidden for customers without engine on and off prices', function () {
+    ($this->page)()
+        ->mountAction('editCharge', arguments: ['orderId' => $this->order->id])
+        ->assertMountedActionModalDontSee('Kiểu chờ');
+});

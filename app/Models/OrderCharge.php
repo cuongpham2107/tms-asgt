@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\CargoType;
 use App\Models\Concerns\LogsChanges;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -33,6 +34,7 @@ class OrderCharge extends Model
         'adjusted_price',
         'waiting_minutes',
         'waiting_fee',
+        'waiting_modes',
         'other_fees_total',
         'subtotal',
         'vat_percent',
@@ -128,6 +130,40 @@ class OrderCharge extends Model
     public static function roundUpThousand(float $amount): float
     {
         return ceil(round($amount, 2) / 1000) * 1000;
+    }
+
+    /**
+     * Kiểu chờ từng điểm: {loading, unloading: {id điểm trả: kiểu}}. Chỉ giữ nổ máy / không nổ máy, chưa chọn điểm nào thì lưu null.
+     */
+    protected function waitingModes(): Attribute
+    {
+        $isEngineMode = fn (mixed $mode): bool => in_array($mode, [WaitingFeeRate::MODE_ENGINE_ON, WaitingFeeRate::MODE_ENGINE_OFF], true);
+
+        return Attribute::make(
+            get: fn (?string $value): ?array => json_decode($value ?? 'null', true),
+            set: function (?array $value) use ($isEngineMode): ?string {
+                $unloading = $value['unloading'] ?? [];
+                $modes = array_filter([
+                    'loading' => $isEngineMode($value['loading'] ?? null) ? $value['loading'] : null,
+                    'unloading' => array_filter(is_array($unloading) ? $unloading : [], $isEngineMode),
+                ]);
+
+                // JSON_FORCE_OBJECT: khoá của "unloading" là id điểm trả, không phải thứ tự.
+                return $modes === [] ? null : json_encode($modes, JSON_FORCE_OBJECT);
+            },
+        );
+    }
+
+    /** Kiểu chờ (nổ máy / không nổ máy) kế toán đã chọn cho điểm lấy hàng, null nếu chưa chọn. */
+    public function loadingWaitingMode(): ?string
+    {
+        return $this->waiting_modes['loading'] ?? null;
+    }
+
+    /** Kiểu chờ (nổ máy / không nổ máy) kế toán đã chọn cho một điểm trả, null nếu chưa chọn. */
+    public function unloadingWaitingMode(int $deliveryPointId): ?string
+    {
+        return $this->waiting_modes['unloading'][$deliveryPointId] ?? null;
     }
 
     public function isLocked(): bool

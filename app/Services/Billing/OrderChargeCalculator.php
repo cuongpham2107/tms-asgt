@@ -401,24 +401,16 @@ class OrderChargeCalculator
     }
 
     /**
-     * Tra trước phí giờ chờ theo thời lượng đóng/hạ hàng truyền vào (hoặc tự lấy theo đơn).
-     * Với đơn nhiều điểm trả (hàng rớt điểm): miễn phí được trừ riêng cho từng điểm hạ hàng.
-     * "minutes" trả về là tổng thời gian chờ tính tiền (đã trừ thời gian miễn phí từng chặng).
+     * Các dòng phí giờ chờ còn hiệu lực trong ngày và có bậc xe cần tra, dòng "Thường" đứng trước.
      *
-     * @return array{minutes: int, fee: float, loading: int, unloading: int, unloading_legs: list<int>, billable_loading: int, billable_unloading: int, free_loading: int, free_unloading: int, rate: ?WaitingFeeRate, tier: ?array{tonnage: mixed, fee: mixed, free_minutes: mixed}, billable: int}
+     * @return Collection<int, WaitingFeeRate>
      */
-    public function previewWaiting(
-        Order $order,
-        OrderCharge $charge,
-        ?int $loadingMinutes = null,
-        array|int|null $unloadingMinutes = null,
-        ?CarbonInterface $date = null
-    ): array {
-        $date ??= $order->planned_loading_at ?? $order->created_at ?? now();
-
+    private function waitingRates(OrderCharge $charge, CarbonInterface $date): Collection
+    {
         $day = $date->toDateString();
         $tonnage = $this->waitingTonnage($charge);
-        $rates = ($this->waitingRatesByCustomer["{$charge->customer_id}:{$charge->surcharge_type}"] ??= WaitingFeeRate::query()
+
+        return ($this->waitingRatesByCustomer["{$charge->customer_id}:{$charge->surcharge_type}"] ??= WaitingFeeRate::query()
             ->where('customer_id', $charge->customer_id)
             ->where('surcharge_type', $charge->surcharge_type)
             ->get())
@@ -430,6 +422,53 @@ class OrderChargeCalculator
                 $rate->id,
             ])
             ->values();
+    }
+
+    /**
+     * Dòng phí theo kiểu chờ; rỗng nếu khách không có đủ cả hai dòng "Nổ máy" và "Không nổ máy".
+     *
+     * @param  Collection<int, WaitingFeeRate>  $rates
+     * @return array<string, WaitingFeeRate>
+     */
+    private function engineWaitingRates(Collection $rates): array
+    {
+        $engineOn = $rates->firstWhere('waiting_mode', WaitingFeeRate::MODE_ENGINE_ON);
+        $engineOff = $rates->firstWhere('waiting_mode', WaitingFeeRate::MODE_ENGINE_OFF);
+
+        return $engineOn === null || $engineOff === null ? [] : [
+            WaitingFeeRate::MODE_ENGINE_ON => $engineOn,
+            WaitingFeeRate::MODE_ENGINE_OFF => $engineOff,
+        ];
+    }
+
+    /** Khách có giá chờ riêng cho cả nổ máy và không nổ máy → kế toán chọn kiểu chờ từng điểm. */
+    public function hasEngineWaitingModes(Order $order, OrderCharge $charge): bool
+    {
+        return $this->engineWaitingRates($this->waitingRates($charge, $order->planned_loading_at ?? $order->created_at ?? now())) !== [];
+    }
+
+    /**
+     * Tra trước phí giờ chờ theo thời lượng đóng/hạ hàng truyền vào (hoặc tự lấy theo đơn).
+     * Với đơn nhiều điểm trả (hàng rớt điểm): miễn phí được trừ riêng cho từng điểm hạ hàng.
+     * "minutes" trả về là tổng thời gian chờ tính tiền (đã trừ thời gian miễn phí từng chặng).
+     * Điểm đã chọn nổ máy / không nổ máy: dùng đơn giá + miễn phí của kiểu đó, làm tròn block riêng từng điểm.
+     * Các điểm chưa chọn: gộp phút rồi tính theo dòng phí chính như trước.
+     *
+     * @param  array<int, int>|int|null  $unloadingMinutes  Nhiều điểm trả: phút hạ hàng theo id điểm trả.
+     * @return array{minutes: int, fee: float, loading: int, unloading: int, unloading_legs: list<int>, free_unloading_by_point: array<int, int>, mode_legs: list<array{label: string, minutes: int, mode: string, free: int, billable: int, price: float, fee: float}>, unselected: array{labels: list<string>, billable: int, fee: float}, billable_loading: int, billable_unloading: int, free_loading: int, free_unloading: int, rate: ?WaitingFeeRate, tier: ?array{tonnage: mixed, fee: mixed, free_minutes: mixed}, billable: int}
+     */
+    public function previewWaiting(
+        Order $order,
+        OrderCharge $charge,
+        ?int $loadingMinutes = null,
+        array|int|null $unloadingMinutes = null,
+        ?CarbonInterface $date = null
+    ): array {
+        $date ??= $order->planned_loading_at ?? $order->created_at ?? now();
+
+        $tonnage = $this->waitingTonnage($charge);
+        $rates = $this->waitingRates($charge, $date);
+        $engineRates = $this->engineWaitingRates($rates);
         $rate = $rates->first();
         $tier = $rate?->tierFor($tonnage);
 
@@ -446,7 +485,10 @@ class OrderChargeCalculator
 
         $order->loadMissing(['deliveryPoints', 'tripCheckpoints', 'trip.checkpoints']);
 
-        $deliveryPoints = $order->deliveryPoints->sortBy('sequence')->values();
+        // Đã chọn kiểu chờ thì phút phải đúng từng điểm → tính theo thứ tự xe ghé thật, giống form; còn lại giữ thứ tự trên đơn.
+        $deliveryPoints = $engineRates !== [] && $charge->waiting_modes !== null
+            ? $order->orderedDeliveryPoints()
+            : $order->deliveryPoints->sortBy('sequence')->values();
         $isMultiPoint = $deliveryPoints->count() > 1;
 
         if ($loadingMinutes === null) {
@@ -458,11 +500,6 @@ class OrderChargeCalculator
 
         if (is_array($unloadingMinutes)) {
             $unloadingLegs = $unloadingMinutes;
-            $unloadingMinutes = array_sum($unloadingLegs);
-            $billableUnloading = 0;
-            foreach ($unloadingLegs as $dur) {
-                $billableUnloading += max(0, $dur - $freeUnloadingMinutes);
-            }
         } elseif ($isMultiPoint && $unloadingMinutes === null) {
             $checkpoints = $order->tripCheckpoints->isNotEmpty()
                 ? $order->tripCheckpoints
@@ -482,16 +519,10 @@ class OrderChargeCalculator
 
             // Hạ hàng tính phí = chờ vào kho (vượt định mức tuyến) + hạ hàng thực tế — xem TravelTimeFormula.
             $departedAt = $checkpoints->firstWhere('checkpoint_type', CheckpointType::LeftPickup)?->effectiveOccurredAt();
-            $unloadingLegs = array_column(
+            $unloadingLegs = array_combine($deliveryPoints->pluck('id')->all(), array_column(
                 TravelTimeFormula::deliveryLegs($order->pickup_location_id, $departedAt, $points, $this->routeBenchmarks ??= RouteTravelTime::activeBenchmarkMap()),
                 'billable_unloading',
-            );
-
-            $unloadingMinutes = array_sum($unloadingLegs);
-            $billableUnloading = 0;
-            foreach ($unloadingLegs as $dur) {
-                $billableUnloading += max(0, $dur - $freeUnloadingMinutes);
-            }
+            ));
         } else {
             if ($unloadingMinutes === null) {
                 $row ??= $order->trip_id === null ? [] : ($this->tripSummary
@@ -501,19 +532,70 @@ class OrderChargeCalculator
                 $unloadingMinutes = (int) ($row['raw_time_unloading'] ?? $row['time_unloading'] ?? 0)
                     + (int) ($row['time_warehouse_entry'] ?? 0);
             }
-            $unloadingLegs = [$unloadingMinutes];
-            $billableUnloading = max(0, $unloadingMinutes - $freeUnloadingMinutes);
+            $unloadingLegs = [(int) $deliveryPoints->first()?->id => $unloadingMinutes];
         }
 
-        $billableLoading = max(0, $loadingMinutes - $freeLoadingMinutes);
+        $stops = [['label' => 'Đóng hàng', 'point' => null, 'minutes' => $loadingMinutes, 'mode' => $charge->loadingWaitingMode(), 'free' => $freeLoadingMinutes]];
+        foreach ($unloadingLegs as $pointId => $minutes) {
+            $stops[] = [
+                'label' => count($unloadingLegs) > 1 ? 'Điểm '.count($stops) : 'Hạ hàng',
+                'point' => $pointId,
+                'minutes' => $minutes,
+                'mode' => $charge->unloadingWaitingMode($pointId),
+                'free' => $freeUnloadingMinutes,
+            ];
+        }
+
+        $modeLegs = [];
+        $unselected = ['labels' => [], 'billable' => 0, 'fee' => 0.0];
+        $billableLoading = 0;
+        $billableUnloading = 0;
+        $freeUnloadingByPoint = [];
+
+        foreach ($stops as $stop) {
+            $modeRate = $engineRates[$stop['mode']] ?? null;
+            $modeTier = $modeRate?->tierFor($tonnage);
+            $free = (int) ($modeTier['free_minutes'] ?? $stop['free']);
+            $billable = max(0, $stop['minutes'] - $free);
+
+            if ($stop['point'] === null) {
+                $freeLoadingMinutes = $free;
+                $billableLoading = $billable;
+            } else {
+                $freeUnloadingByPoint[$stop['point']] = $free;
+                $billableUnloading += $billable;
+            }
+
+            if ($modeRate === null) {
+                $unselected['labels'][] = $stop['label'];
+                $unselected['billable'] += $billable;
+
+                continue;
+            }
+
+            $modeLegs[] = [
+                'label' => $stop['label'],
+                'minutes' => $stop['minutes'],
+                'mode' => $stop['mode'],
+                'free' => $free,
+                'billable' => $billable,
+                'price' => (float) $modeTier['fee'],
+                'fee' => (float) self::waitingFee($billable, (float) $modeTier['fee'], $modeRate->fee_block_minutes, $modeRate->grace_minutes),
+            ];
+        }
+
+        $unselected['fee'] = $rate === null ? 0.0 : (float) self::waitingFee($unselected['billable'], (float) $tier['fee'], $rate->fee_block_minutes, $rate->grace_minutes);
         $billableMinutes = $billableLoading + $billableUnloading;
 
         return [
             'minutes' => $billableMinutes,
-            'fee' => $rate === null ? 0.0 : (float) self::waitingFee($billableMinutes, (float) $tier['fee'], $rate->fee_block_minutes, $rate->grace_minutes),
+            'fee' => array_sum(array_column($modeLegs, 'fee')) + $unselected['fee'],
             'loading' => $loadingMinutes,
-            'unloading' => $unloadingMinutes,
-            'unloading_legs' => $unloadingLegs,
+            'unloading' => array_sum($unloadingLegs),
+            'unloading_legs' => array_values($unloadingLegs),
+            'free_unloading_by_point' => $freeUnloadingByPoint,
+            'mode_legs' => $modeLegs,
+            'unselected' => $unselected,
             'billable_loading' => $billableLoading,
             'billable_unloading' => $billableUnloading,
             'free_loading' => $freeLoadingMinutes,
@@ -537,6 +619,11 @@ class OrderChargeCalculator
 
         $tierKey = FreightRate::tonnageKey($this->waitingTonnage($charge));
         $isConverted = $tierKey !== FreightRate::tonnageKey($charge->chargeable_tonnage);
+
+        if ($waiting['mode_legs'] !== []) {
+            return ($isConverted ? "Bậc {$tierKey}T · " : '').$this->explainWaitingModes($waiting);
+        }
+
         $freeLoading = $waiting['free_loading'];
         $freeUnloading = $waiting['free_unloading'];
 
@@ -569,6 +656,28 @@ class OrderChargeCalculator
 
         return "{$legs} · {$tierText}{$freeText} → tính {$waiting['billable']}'"
             ." = {$blocks} × ".number_format((float) $waiting['tier']['fee'], 0, ',', '.')." đ (block {$rate->fee_block_minutes}', lẻ quá {$rate->grace_minutes}' tính thêm 1 block)";
+    }
+
+    /**
+     * Diễn giải phí giờ chờ khi đã chọn kiểu chờ cho ít nhất một điểm.
+     *
+     * @param  array{mode_legs: list<array{label: string, minutes: int, mode: string, free: int, billable: int, price: float, fee: float}>, unselected: array{labels: list<string>, billable: int, fee: float}}  $waiting
+     */
+    private function explainWaitingModes(array $waiting): string
+    {
+        $money = fn (float $value): string => number_format($value, 0, ',', '.').' đ';
+
+        $parts = array_map(
+            fn (array $leg): string => "{$leg['label']} {$leg['minutes']}' (".mb_strtolower(WaitingFeeRate::MODE_LABELS[$leg['mode']]).", miễn {$leg['free']}') → tính {$leg['billable']}' = "
+                .($leg['price'] > 0 ? (int) round($leg['fee'] / $leg['price']) : 0).' × '.$money($leg['price']),
+            $waiting['mode_legs'],
+        );
+
+        if ($waiting['unselected']['labels'] !== []) {
+            $parts[] = implode(', ', $waiting['unselected']['labels'])." chưa chọn kiểu chờ, tạm tính theo cách cũ: {$waiting['unselected']['billable']}' = ".$money($waiting['unselected']['fee']);
+        }
+
+        return implode(' + ', $parts);
     }
 
     /**

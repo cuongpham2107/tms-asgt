@@ -914,3 +914,137 @@ test('out-of-range order chargeable weight is sanitized to null instead of overf
 
     expect($negativeCharge->chargeable_tonnage)->toBeNull();
 });
+
+/** Giá chờ hàng lạnh VFC: nổ máy 100.000 đ / miễn 30', không nổ máy 50.000 đ / miễn 60', block 60'. */
+function createEngineWaitingRates(int $customerId): void
+{
+    foreach ([[WaitingFeeRate::MODE_ENGINE_ON, 100_000, 30], [WaitingFeeRate::MODE_ENGINE_OFF, 50_000, 60]] as [$mode, $fee, $free]) {
+        WaitingFeeRate::create([
+            'customer_id' => $customerId,
+            'surcharge_type' => 'Hàng lạnh',
+            'waiting_mode' => $mode,
+            'fee_block_minutes' => 60,
+            'grace_minutes' => 0,
+            'tiers' => [['tonnage' => 1.25, 'fee' => $fee, 'free_minutes' => $free]],
+        ]);
+    }
+}
+
+test('each stop is billed at the price and free minutes of its chosen engine mode', function (?string $loadingMode, ?string $unloadingMode, float $expectedFee) {
+    createEngineWaitingRates($this->customer->id);
+    $order = ($this->makeOrder)();
+    $charge = new OrderCharge([
+        'order_id' => $order->id,
+        'customer_id' => $this->customer->id,
+        'surcharge_type' => 'Hàng lạnh',
+        'chargeable_tonnage' => 1.25,
+        'waiting_modes' => ['loading' => $loadingMode, 'unloading' => [$order->deliveryPoints()->value('id') => $unloadingMode]],
+    ]);
+
+    $waiting = app(OrderChargeCalculator::class)->previewWaiting($order, $charge, 120, 90);
+
+    expect($waiting['fee'])->toBe($expectedFee);
+})->with([
+    'lấy không nổ máy, trả nổ máy' => [WaitingFeeRate::MODE_ENGINE_OFF, WaitingFeeRate::MODE_ENGINE_ON, 150_000.0],
+    'lấy nổ máy, trả không nổ máy' => [WaitingFeeRate::MODE_ENGINE_ON, WaitingFeeRate::MODE_ENGINE_OFF, 250_000.0],
+    'chưa chọn thì giữ cách cũ' => [null, null, 200_000.0],
+    'mới chọn điểm lấy, điểm trả giữ cách cũ' => [WaitingFeeRate::MODE_ENGINE_OFF, null, 150_000.0],
+]);
+
+test('leftover minutes are rounded up per stop once engine modes are chosen', function () {
+    createEngineWaitingRates($this->customer->id);
+    $order = ($this->makeOrder)();
+    $first = $order->deliveryPoints()->first();
+    $second = OrderDeliveryPoint::create(['order_id' => $order->id, 'location_id' => $this->pickup->id, 'sequence' => 2]);
+    $charge = new OrderCharge([
+        'customer_id' => $this->customer->id,
+        'surcharge_type' => 'Hàng lạnh',
+        'chargeable_tonnage' => 1.25,
+        'waiting_modes' => ['loading' => WaitingFeeRate::MODE_ENGINE_ON, 'unloading' => [
+            $first->id => WaitingFeeRate::MODE_ENGINE_ON,
+            $second->id => WaitingFeeRate::MODE_ENGINE_OFF,
+        ]],
+    ]);
+
+    // Thứ tự truyền vào theo thứ tự xe ghé (điểm 2 trước) — kiểu chờ vẫn phải khớp đúng điểm.
+    $waiting = app(OrderChargeCalculator::class)->previewWaiting($order->fresh(), $charge, 50, [$second->id => 80, $first->id => 50]);
+
+    // Lấy vượt 20' = 1 × 100.000; điểm 2 vượt 20' = 1 × 50.000; điểm 1 vượt 20' = 1 × 100.000
+    expect($waiting['minutes'])->toBe(60)
+        ->and($waiting['fee'])->toBe(250_000.0)
+        ->and($waiting['free_unloading_by_point'])->toBe([$second->id => 60, $first->id => 30]);
+});
+
+test('chosen engine modes are ignored when the customer has no engine on and off prices', function () {
+    WaitingFeeRate::create([
+        'customer_id' => $this->customer->id,
+        'surcharge_type' => '',
+        'fee_block_minutes' => 60,
+        'grace_minutes' => 0,
+        'tiers' => [['tonnage' => 5, 'fee' => 50_000, 'free_minutes' => 60]],
+    ]);
+    $order = ($this->makeOrder)();
+    $charge = new OrderCharge([
+        'customer_id' => $this->customer->id,
+        'chargeable_tonnage' => 5,
+        'waiting_modes' => ['loading' => WaitingFeeRate::MODE_ENGINE_ON],
+    ]);
+
+    $calculator = app(OrderChargeCalculator::class);
+
+    expect($calculator->previewWaiting($order, $charge, 80, 80)['fee'])->toBe(50_000.0)
+        ->and($calculator->hasEngineWaitingModes($order, $charge))->toBeFalse();
+});
+
+test('a locked charge keeps its waiting fee even when engine modes are set', function () {
+    createEngineWaitingRates($this->customer->id);
+    $order = ($this->makeOrder)();
+    $charge = app(OrderChargeCalculator::class)->calculate($order);
+    $charge->update(['surcharge_type' => 'Hàng lạnh', 'waiting_fee' => 123_000, 'exported_at' => now(), 'waiting_modes' => ['loading' => WaitingFeeRate::MODE_ENGINE_ON]]);
+
+    app(OrderChargeCalculator::class)->calculate($order, $charge);
+    app(OrderChargeCalculator::class)->refreshWaiting($order, $charge);
+
+    expect((float) $charge->fresh()->waiting_fee)->toBe(123_000.0);
+});
+
+test('chosen modes use the minutes of the right stop when the truck visits stops out of order', function () {
+    createEngineWaitingRates($this->customer->id);
+    $order = ($this->makeOrder)();
+    $first = $order->deliveryPoints()->first();
+    $second = OrderDeliveryPoint::create(['order_id' => $order->id, 'location_id' => Location::create(['code' => 'D2', 'name' => 'Điểm 2', 'loc_type' => 'delivery', 'is_active' => true])->id, 'sequence' => 2]);
+    RouteTravelTime::create(['from_location_id' => $this->pickup->id, 'to_location_id' => $second->location_id, 'standard_minutes' => 60, 'is_active' => true]);
+    RouteTravelTime::create(['from_location_id' => $second->location_id, 'to_location_id' => $first->location_id, 'standard_minutes' => 60, 'is_active' => true]);
+    RouteTravelTime::create(['from_location_id' => $this->pickup->id, 'to_location_id' => $first->location_id, 'standard_minutes' => 60, 'is_active' => true]);
+
+    // Xe ghé điểm 2 trước, mỗi chặng chạy đúng định mức 60' nên không có phút chờ vào kho.
+    foreach ([
+        [CheckpointType::ArrivedPickup, '2026-10-21 08:00', null],
+        [CheckpointType::LeftPickup, '2026-10-21 08:30', null],
+        [CheckpointType::ArrivedDelivery, '2026-10-21 09:30', $second->id],
+        [CheckpointType::Completed, '2026-10-21 11:30', $second->id],
+        [CheckpointType::ArrivedDelivery, '2026-10-21 12:30', $first->id],
+        [CheckpointType::Completed, '2026-10-21 14:00', $first->id],
+    ] as [$type, $at, $pointId]) {
+        TripCheckpoint::create(['trip_id' => $order->trip_id, 'order_id' => $order->id, 'delivery_point_id' => $pointId, 'checkpoint_type' => $type, 'occurred_at' => Carbon::parse($at)]);
+    }
+    $charge = new OrderCharge([
+        'customer_id' => $this->customer->id,
+        'surcharge_type' => 'Hàng lạnh',
+        'chargeable_tonnage' => 1.25,
+        'waiting_modes' => ['loading' => WaitingFeeRate::MODE_ENGINE_ON, 'unloading' => [
+            $first->id => WaitingFeeRate::MODE_ENGINE_ON,
+            $second->id => WaitingFeeRate::MODE_ENGINE_OFF,
+        ]],
+    ]);
+
+    // Lấy 30' miễn hết; điểm 2: 120' − 60' = 1 × 50.000; điểm 1: 90' − 30' = 1 × 100.000
+    expect(app(OrderChargeCalculator::class)->previewWaiting($order->fresh(), $charge, 30)['fee'])->toBe(150_000.0);
+});
+
+test('only engine on and off are kept as waiting modes', function (mixed $input, ?array $expected) {
+    expect((new OrderCharge(['waiting_modes' => $input]))->waiting_modes)->toBe($expected);
+})->with([
+    'chưa chọn điểm nào' => [['loading' => null, 'unloading' => [7 => null]], null],
+    'giá trị lạ' => [['loading' => ['x'], 'unloading' => [7 => 'normal', 8 => 'engine_on']], ['unloading' => [8 => 'engine_on']]],
+]);

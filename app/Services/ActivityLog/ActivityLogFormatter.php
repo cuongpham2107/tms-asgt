@@ -18,6 +18,7 @@ use App\Models\OrderDeliveryPoint;
 use App\Models\Trip;
 use App\Models\User;
 use App\Models\Vehicle;
+use App\Models\WaitingFeeRate;
 use Carbon\Carbon;
 use Throwable;
 
@@ -90,6 +91,7 @@ class ActivityLogFormatter
             'total' => 'Tổng tiền',
             'waiting_minutes' => 'Phút chờ tính tiền',
             'waiting_fee' => 'Phí giờ chờ',
+            'waiting_modes' => 'Kiểu chờ (nổ máy / không nổ máy)',
             'amount' => 'Số tiền',
             'fee_type_id' => 'Loại phí',
             'vehicle_geo_status' => 'Kiểm tra vị trí xe',
@@ -230,6 +232,13 @@ class ActivityLogFormatter
 
         if ($field === 'total_packages' && is_numeric($value)) {
             return number_format((int) $value, 0, ',', '.').' kiện';
+        }
+
+        if ($field === 'waiting_modes' && is_array($value)) {
+            $label = fn (?string $mode): string => WaitingFeeRate::MODE_LABELS[$mode] ?? 'Chưa chọn';
+            $unloading = array_map($label, array_values($value['unloading'] ?? []));
+
+            return 'Lấy hàng: '.$label($value['loading'] ?? null).' · Trả hàng: '.(implode(', ', $unloading) ?: 'Chưa chọn');
         }
 
         if (is_array($value)) {
