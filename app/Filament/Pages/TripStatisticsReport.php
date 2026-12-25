@@ -1780,10 +1780,7 @@ class TripStatisticsReport extends Page
 
             $unloading = $this->formBillableUnloading($get, $order, $order->orderedDeliveryPoints());
 
-            $draft = (clone $charge)->fill([
-                'surcharge_type' => (string) ($get('surcharge_type') ?? ''),
-                'chargeable_tonnage' => is_numeric($get('chargeable_tonnage')) ? $get('chargeable_tonnage') : null,
-            ]);
+            $draft = $this->waitingDraft($get, $charge);
 
             $preview = app(OrderChargeCalculator::class)->previewWaiting($order, $draft, $loading, $unloading);
 
@@ -2127,6 +2124,17 @@ class TripStatisticsReport extends Page
         HTML;
     }
 
+    /** Bản nháp cước theo các giá trị đang sửa trên form, đủ để tra phí giờ chờ. */
+    private function waitingDraft(Get $get, OrderCharge $charge): OrderCharge
+    {
+        return (clone $charge)->fill([
+            'surcharge_type' => (string) ($get('surcharge_type') ?? ''),
+            'chargeable_tonnage' => is_numeric($get('chargeable_tonnage')) ? $get('chargeable_tonnage') : null,
+            'delivery_notes' => $get('delivery_notes') ?? [],
+            'freight_rate_id' => $get('freight_rate_id') ?: null,
+        ])->unsetRelation('freightRate');
+    }
+
     private function chargeSummarySchema(?OrderCharge $charge, int $orderId, ?Closure $refreshWaiting = null, ?Closure $refreshPrice = null): array
     {
         $order = Order::with(['customer', 'pickupLocation', 'deliveryPoints.location', 'tripCheckpoints'])->find($orderId);
@@ -2158,10 +2166,7 @@ class TripStatisticsReport extends Page
 
             $unloading = $this->formBillableUnloading($get, $order, $deliveryPoints);
 
-            $draft = (clone $charge)->fill([
-                'surcharge_type' => (string) ($get('surcharge_type') ?? ''),
-                'chargeable_tonnage' => is_numeric($get('chargeable_tonnage')) ? $get('chargeable_tonnage') : null,
-            ]);
+            $draft = $this->waitingDraft($get, $charge);
 
             return $calculator->explainWaiting($order, $draft, $loading, $unloading);
         };

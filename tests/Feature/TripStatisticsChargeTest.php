@@ -544,6 +544,39 @@ test('base_price input is hidden when customer uses weight range pricing', funct
     expect((float) $charge->fresh()->base_price)->toBe(4_745_867.0);
 });
 
+test('typing the billed weight on the form looks up the waiting fee by the converted tier', function () {
+    $this->rate->update([
+        'pricing_method' => FreightPricingMethod::ByWeightRange,
+        'range_prices' => [
+            ['from' => 0, 'to' => 2, 'price' => 1_000_000],
+            ['from' => 3, 'to' => 4, 'price' => 1_478_555],
+        ],
+    ]);
+    WaitingFeeRate::create([
+        'customer_id' => $this->customer->id,
+        'tiers' => [
+            ['tonnage' => 2.5, 'fee' => 25_000, 'free_minutes' => 0],
+            ['tonnage' => 5, 'fee' => 80_000, 'free_minutes' => 0],
+        ],
+        'fee_block_minutes' => 60,
+        'grace_minutes' => 0,
+    ]);
+    app(OrderChargeCalculator::class)->calculate($this->order->fresh(), $this->charge->fresh());
+
+    $page = ($this->page)()
+        ->mountAction('editCharge', arguments: ['orderId' => $this->order->id])
+        ->set('mountedActions.0.data.summary_loading_at', '2026-10-21T08:00')
+        ->set('mountedActions.0.data.summary_departed_at', '2026-10-21T09:00');
+    $data = $page->get('mountedActions.0.data');
+    $note = array_key_first($data['delivery_notes']);
+    $page->set("mountedActions.0.data.delivery_notes.{$note}.chargeable_weight", '3273.4');
+
+    $data = $page->get('mountedActions.0.data');
+    expect((float) str_replace(',', '', (string) $data['waiting_fee']))->toBe(80_000.0)
+        ->and((float) $data['chargeable_tonnage'])->toBe(3.273);
+    $page->assertMountedActionModalSee('bậc 5T');
+});
+
 test('edit charge saves fee notes and charges a cancelled trip at the cancel percent', function () {
     $dropFee = FeeType::where('code', 'extra_drop')->firstOrFail();
 

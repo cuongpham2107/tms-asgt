@@ -29,6 +29,18 @@ class OrderChargeCalculator
     /** Giới hạn của cột order_charges.chargeable_tonnage decimal(5, 2). */
     public const MAX_CHARGEABLE_TONNAGE = 999.99;
 
+    /** Giá theo khoảng: trọng lượng tính tiền dưới mốc (tấn) thì phí giờ chờ lấy bậc xe tương ứng (công thức kế toán). */
+    private const WAITING_TIERS_BY_WEIGHT = [
+        ['below' => 2, 'tier' => 2.5],
+        ['below' => 3, 'tier' => 3.5],
+        ['below' => 4, 'tier' => 5.0],
+    ];
+
+    /** Từ 4 tấn đến hết mốc này lấy bậc 8 tấn; trên mốc này kế toán chưa quy định. */
+    private const WAITING_MAX_WEIGHT = 7;
+
+    private const WAITING_TOP_TIER = 8.0;
+
     /** @var array<string, Collection<int, WaitingFeeRate>> Bảng giá phí chờ theo khách + loại phụ phí, đọc 1 lần cho cả lần xuất bảng kê. */
     private array $waitingRatesByCustomer = [];
 
@@ -226,6 +238,7 @@ class OrderChargeCalculator
     {
         $rate = $this->findFreightRate($order, $charge, $date);
         $charge->freight_rate_id = $rate?->id;
+        $charge->setRelation('freightRate', $rate);
         $charge->price_code = $rate?->priceCode($charge->chargeable_tonnage);
 
         if ($rate === null) {
@@ -354,6 +367,40 @@ class OrderChargeCalculator
     }
 
     /**
+     * Bậc xe để tra phí giờ chờ. Bảng phí chờ chỉ có các bậc xe cố định, nên đơn tính giá theo khoảng trọng tải
+     * phải quy tổng trọng lượng tính tiền về bậc xe; trọng tải tính cước trên đơn vẫn giữ nguyên.
+     */
+    private function waitingTonnage(OrderCharge $charge): float|string|null
+    {
+        $charge->loadMissing('freightRate');
+
+        if ($charge->freightRate?->pricing_method !== FreightPricingMethod::ByWeightRange) {
+            return $charge->chargeable_tonnage;
+        }
+
+        $weight = collect($charge->delivery_notes ?? [])
+            ->sum(fn (array $note): float => self::parseKgToTons($note['chargeable_weight'] ?? null) ?? 0.0);
+
+        if ($weight <= 0) {
+            $weight = (float) $charge->chargeable_tonnage;
+            $vehicleTiers = [1.25, ...array_column(self::WAITING_TIERS_BY_WEIGHT, 'tier'), self::WAITING_TOP_TIER];
+
+            // Chưa nhập kg: trọng tải lấy từ đơn thường đã là bậc xe.
+            if ($weight <= 0 || in_array($weight, $vehicleTiers, true)) {
+                return $charge->chargeable_tonnage;
+            }
+        }
+
+        foreach (self::WAITING_TIERS_BY_WEIGHT as $range) {
+            if ($weight < $range['below']) {
+                return $range['tier'];
+            }
+        }
+
+        return $weight <= self::WAITING_MAX_WEIGHT ? self::WAITING_TOP_TIER : $charge->chargeable_tonnage;
+    }
+
+    /**
      * Tra trước phí giờ chờ theo thời lượng đóng/hạ hàng truyền vào (hoặc tự lấy theo đơn).
      * Với đơn nhiều điểm trả (hàng rớt điểm): miễn phí được trừ riêng cho từng điểm hạ hàng.
      * "minutes" trả về là tổng thời gian chờ tính tiền (đã trừ thời gian miễn phí từng chặng).
@@ -370,29 +417,30 @@ class OrderChargeCalculator
         $date ??= $order->planned_loading_at ?? $order->created_at ?? now();
 
         $day = $date->toDateString();
+        $tonnage = $this->waitingTonnage($charge);
         $rates = ($this->waitingRatesByCustomer["{$charge->customer_id}:{$charge->surcharge_type}"] ??= WaitingFeeRate::query()
             ->where('customer_id', $charge->customer_id)
             ->where('surcharge_type', $charge->surcharge_type)
             ->get())
             ->filter(fn (WaitingFeeRate $rate): bool => ($rate->effective_from === null || $rate->effective_from->toDateString() <= $day)
                 && ($rate->effective_to === null || $rate->effective_to->toDateString() >= $day))
-            ->filter(fn (WaitingFeeRate $rate): bool => $rate->tierFor($charge->chargeable_tonnage) !== null)
+            ->filter(fn (WaitingFeeRate $rate): bool => $rate->tierFor($tonnage) !== null)
             ->sortBy(fn (WaitingFeeRate $rate): array => [
                 $rate->waiting_mode !== WaitingFeeRate::MODE_NORMAL,
                 $rate->id,
             ])
             ->values();
         $rate = $rates->first();
-        $tier = $rate?->tierFor($charge->chargeable_tonnage);
+        $tier = $rate?->tierFor($tonnage);
 
         // Khách có dòng riêng "Đóng hàng" / "Hạ hàng" (hoặc dữ liệu cũ "Không nổ máy" / "Nổ máy")
         // thì mỗi đầu trừ miễn phí theo dòng của nó; không có thì dùng chung dòng phí chính.
         $loadingTier = ($rates->firstWhere('waiting_mode', WaitingFeeRate::MODE_LOADING)
             ?? $rates->firstWhere('waiting_mode', WaitingFeeRate::MODE_ENGINE_OFF))
-            ?->tierFor($charge->chargeable_tonnage) ?? $tier;
+            ?->tierFor($tonnage) ?? $tier;
         $unloadingTier = ($rates->firstWhere('waiting_mode', WaitingFeeRate::MODE_UNLOADING)
             ?? $rates->firstWhere('waiting_mode', WaitingFeeRate::MODE_ENGINE_ON))
-            ?->tierFor($charge->chargeable_tonnage) ?? $tier;
+            ?->tierFor($tonnage) ?? $tier;
         $freeLoadingMinutes = (int) ($loadingTier['free_minutes'] ?? 0);
         $freeUnloadingMinutes = (int) ($unloadingTier['free_minutes'] ?? 0);
 
@@ -487,6 +535,8 @@ class OrderChargeCalculator
     ): string {
         $waiting = $this->previewWaiting($order, $charge, $loadingMinutes, $unloadingMinutes, $order->planned_loading_at ?? $order->created_at ?? now());
 
+        $tierKey = FreightRate::tonnageKey($this->waitingTonnage($charge));
+        $isConverted = $tierKey !== FreightRate::tonnageKey($charge->chargeable_tonnage);
         $freeLoading = $waiting['free_loading'];
         $freeUnloading = $waiting['free_unloading'];
 
@@ -504,7 +554,7 @@ class OrderChargeCalculator
 
         if ($waiting['rate'] === null) {
             return $legs.' · chưa có phí giờ chờ cho khách '.($charge->customer?->code ?? '—')
-                .', loại hình phụ phí "'.($charge->surcharge_type ?: 'Chuẩn').'", bậc '.FreightRate::tonnageKey($charge->chargeable_tonnage).'T';
+                .', loại hình phụ phí "'.($charge->surcharge_type ?: 'Chuẩn').'", bậc '.$tierKey.'T';
         }
 
         $rate = $waiting['rate'];
@@ -515,7 +565,9 @@ class OrderChargeCalculator
             ? "miễn {$freeLoading}'/chặng"
             : "miễn đóng hàng {$freeLoading}', hạ hàng {$freeUnloading}'/điểm";
 
-        return "{$legs} · {$freeText} → tính {$waiting['billable']}'"
+        $tierText = $isConverted ? "bậc {$tierKey}T · " : '';
+
+        return "{$legs} · {$tierText}{$freeText} → tính {$waiting['billable']}'"
             ." = {$blocks} × ".number_format((float) $waiting['tier']['fee'], 0, ',', '.')." đ (block {$rate->fee_block_minutes}', lẻ quá {$rate->grace_minutes}' tính thêm 1 block)";
     }
 

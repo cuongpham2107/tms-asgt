@@ -613,6 +613,113 @@ test('it handles decimal weight strings with comma and dot for weight range tier
     expect($rate->priceFor(OrderChargeCalculator::parseKgToTons('2000')))->toBe(1_447_740.0);
 });
 
+test('weight range charge converts the billed weight to the vehicle tier of the waiting fee', function (array $weights, float $tonnage, int $expectedFee) {
+    $this->rate->update([
+        'pricing_method' => FreightPricingMethod::ByWeightRange,
+        'range_prices' => [
+            ['from' => 0, 'to' => 2, 'price' => 1_000_000],
+            ['from' => 2, 'to' => 3, 'price' => 1_200_000],
+            ['from' => 3, 'to' => 4, 'price' => 1_478_555],
+            ['from' => 4, 'to' => 7, 'price' => 2_000_000],
+        ],
+    ]);
+    // Mỗi bậc một mức phí riêng để biết đúng bậc nào được dùng.
+    WaitingFeeRate::create([
+        'customer_id' => $this->customer->id,
+        'tiers' => [
+            ['tonnage' => 2.5, 'fee' => 25_000, 'free_minutes' => 60],
+            ['tonnage' => 3.5, 'fee' => 35_000, 'free_minutes' => 60],
+            ['tonnage' => 5, 'fee' => 50_000, 'free_minutes' => 60],
+            ['tonnage' => 8, 'fee' => 80_000, 'free_minutes' => 60],
+        ],
+        'fee_block_minutes' => 60,
+        'grace_minutes' => 29,
+    ]);
+
+    $order = ($this->makeOrder)();
+    $charge = new OrderCharge([
+        'order_id' => $order->id,
+        'customer_id' => $this->customer->id,
+        'freight_rate_id' => $this->rate->id,
+        'chargeable_tonnage' => $tonnage,
+        'delivery_notes' => array_map(fn (mixed $kg): array => ['chargeable_weight' => $kg], $weights),
+    ]);
+
+    $waiting = app(OrderChargeCalculator::class)->previewWaiting($order, $charge, 0, 120);
+
+    expect($waiting['fee'])->toBe((float) $expectedFee)
+        ->and((float) $charge->chargeable_tonnage)->toBe($tonnage);
+})->with([
+    'dưới 2 tấn → 2.5T' => [[1999.9], 2.0, 25_000],
+    'đúng 2 tấn → 3.5T' => [[2000], 2.0, 35_000],
+    'dưới 3 tấn → 3.5T' => [[2999.9], 3.0, 35_000],
+    'đúng 3 tấn → 5T' => [[3000], 3.0, 50_000],
+    'đơn ASG-8420 → 5T' => [['3273,4'], 3.27, 50_000],
+    'đúng 4 tấn → 8T' => [[4000], 4.0, 80_000],
+    'đúng 7 tấn → 8T' => [[7000], 7.0, 80_000],
+    'nhiều phiếu lấy theo tổng' => [[1500, 1773.4], 3.27, 50_000],
+    'chưa nhập kg, trọng tải trùng bậc xe thì giữ bậc đó' => [[], 3.5, 35_000],
+    'chưa nhập kg, trọng tải lẻ thì quy đổi' => [[], 3.27, 50_000],
+    'trên 7 tấn chưa có quy định' => [[7001], 7.0, 0],
+]);
+
+test('vehicle tier charge does not convert an unlisted tonnage for the waiting fee', function () {
+    WaitingFeeRate::create([
+        'customer_id' => $this->customer->id,
+        'tiers' => [['tonnage' => 5, 'fee' => 50_000, 'free_minutes' => 0]],
+        'fee_block_minutes' => 60,
+    ]);
+    $order = ($this->makeOrder)();
+    $charge = new OrderCharge([
+        'customer_id' => $this->customer->id,
+        'freight_rate_id' => $this->rate->id,
+        'chargeable_tonnage' => 3.27,
+        'delivery_notes' => [['chargeable_weight' => 3273.4]],
+    ]);
+
+    expect(app(OrderChargeCalculator::class)->previewWaiting($order, $charge, 0, 120)['rate'])->toBeNull();
+});
+
+test('calculating asg-8420 bills one waiting block and explains the converted tier', function () {
+    $this->rate->update([
+        'pricing_method' => FreightPricingMethod::ByWeightRange,
+        'range_prices' => [['from' => 3, 'to' => 4, 'price' => 1_478_555]],
+    ]);
+    WaitingFeeRate::create([
+        'customer_id' => $this->customer->id,
+        'tiers' => [
+            ['tonnage' => 3.5, 'fee' => 80_000, 'free_minutes' => 60],
+            ['tonnage' => 5, 'fee' => 80_000, 'free_minutes' => 120],
+        ],
+        'fee_block_minutes' => 60,
+        'grace_minutes' => 29,
+    ]);
+    $order = ($this->makeOrder)(['total_weight' => 3273.4, 'chargeable_weight' => 3.27]);
+    foreach ([
+        [CheckpointType::ArrivedPickup, '08:47'],
+        [CheckpointType::LeftPickup, '09:19'],
+        [CheckpointType::ArrivedDelivery, '10:49'],
+        [CheckpointType::Completed, '13:48'],
+    ] as [$type, $at]) {
+        TripCheckpoint::create([
+            'trip_id' => $order->trip_id,
+            'order_id' => $order->id,
+            'checkpoint_type' => $type,
+            'occurred_at' => Carbon::parse("2026-10-21 {$at}"),
+        ]);
+    }
+
+    $calculator = app(OrderChargeCalculator::class);
+    $charge = $calculator->calculate($order);
+
+    // Đóng 32' miễn hết, hạ 179' − 120' = 59' (> 29') ⇒ 1 block
+    expect($charge->waiting_minutes)->toBe(59)
+        ->and((float) $charge->waiting_fee)->toBe(80_000.0)
+        ->and((float) $charge->base_price)->toBe(1_478_555.0)
+        ->and((float) $charge->chargeable_tonnage)->toBe(3.27)
+        ->and($calculator->explainWaiting($order, $charge))->toContain('bậc 5T', "tính 59' = 1 × 80.000 đ");
+});
+
 test('new charge snapshots the customer fuel percent and rounds the adjusted price up to the thousand', function () {
     $this->customer->update(['fuel_adjustment_percent' => 16.14]);
     $order = ($this->makeOrder)();

@@ -39,7 +39,7 @@ class RecalculateWaitingAfterBenchmarkChange implements ShouldBeUniqueUntilProce
         OrderCharge::query()
             ->whereNull('exported_at')
             ->whereNull('manually_updated_at')
-            ->with('order')
+            ->with(['order', 'freightRate'])
             ->chunkById(200, function (Collection $charges) use ($calculator, &$total, &$updated): void {
                 foreach ($charges as $charge) {
                     if ($charge->order === null) {

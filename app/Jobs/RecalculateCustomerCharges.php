@@ -46,7 +46,7 @@ class RecalculateCustomerCharges implements ShouldBeUniqueUntilProcessing, Shoul
             ->whereNull('exported_at')
             ->where(fn ($query) => $query->whereNull('manually_updated_at')->orWhere('manually_updated_at', '<', $changedAt))
             ->when($this->scope === self::SCOPE_FREIGHT, fn ($query) => $query->whereNull('base_price'))
-            ->with('order')
+            ->with(['order', 'freightRate'])
             ->get();
 
         $updated = 0;

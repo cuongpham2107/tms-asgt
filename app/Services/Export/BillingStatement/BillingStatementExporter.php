@@ -73,7 +73,7 @@ class BillingStatementExporter
 
         $rowsByOrder = $rows->filter(fn (array $row): bool => filled($row['order_id'] ?? null))->keyBy('order_id');
         $orders = Order::query()
-            ->with(['charge.fees.feeType', 'pickupLocation', 'deliveryPoints.location.billingZone', 'trip.vehicle', 'trip.checkpoints', 'tripCheckpoints'])
+            ->with(['charge.fees.feeType', 'charge.freightRate', 'pickupLocation', 'deliveryPoints.location.billingZone', 'trip.vehicle', 'trip.checkpoints', 'tripCheckpoints'])
             ->whereIn('id', $rowsByOrder->keys())
             ->where('customer_id', $customer->id)
             ->get()
