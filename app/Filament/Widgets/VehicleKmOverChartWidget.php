@@ -16,6 +16,7 @@ class VehicleKmOverChartWidget extends Widget
 {
     use HasWidgetShield;
 
+    /** Km định mức mặc định; từng xe có thể khác tùy hợp đồng (vehicles.km_limit). */
     public const KM_LIMIT = 3000;
 
     public const OVER_FEE_PER_KM = 10000;
@@ -25,38 +26,38 @@ class VehicleKmOverChartWidget extends Widget
     protected int|string|array $columnSpan = ['default' => 'full', 'lg' => 1];
 
     /**
-     * @return array{rows: list<array{plate: string, owner: string, capacity: ?string, km: float, level: ?string}>, totalKm: float, overCost: float, coefficient: float, scale: float, limit: int}
+     * @return array{rows: list<array{plate: string, owner: string, capacity: ?string, km: float, limit: int, level: ?string}>, totalKm: float, overCost: float, coefficient: float, scale: float}
      */
     protected function getViewData(): array
     {
         $rows = Vehicle::query()
             ->where('is_active', true)
             ->whereIn('type', [VehicleOwnerType::Company->value, 'company'])
-            ->get(['id', 'type', 'owner', 'plate_number', 'load_capacity', 'current_mileage', 'monthly_start_km'])
+            ->get(['id', 'type', 'owner', 'plate_number', 'load_capacity', 'current_mileage', 'monthly_start_km', 'km_limit'])
             ->map(fn (Vehicle $vehicle): array => [
                 'plate' => (string) $vehicle->plate_number,
                 'owner' => (string) $vehicle->owner,
                 'capacity' => $vehicle->load_capacity !== null ? rtrim(rtrim((string) $vehicle->load_capacity, '0'), '.').'T' : null,
                 'km' => VehicleDispatchBoard::getKmOverData($vehicle)['delta'],
+                'limit' => $vehicle->km_limit,
             ])
             ->filter(fn (array $row): bool => $row['km'] !== null)
             ->sortByDesc('km')
             ->map(fn (array $row): array => [
                 ...$row,
-                'level' => VehicleDispatchBoard::getAlertLevel($row['km'], 2600, 2800, self::KM_LIMIT),
+                'level' => VehicleDispatchBoard::getKmOverLevel($row['km'], $row['limit']),
             ])
             ->values();
 
         $totalKm = (float) $rows->sum('km');
-        $overKm = (float) $rows->sum(fn (array $row): float => max(0, $row['km'] - self::KM_LIMIT));
+        $overKm = (float) $rows->sum(fn (array $row): float => max(0, $row['km'] - $row['limit']));
 
         return [
             'rows' => $rows->all(),
             'totalKm' => $totalKm,
             'overCost' => $overKm * self::OVER_FEE_PER_KM,
-            'coefficient' => $rows->isEmpty() ? 0.0 : $totalKm / ($rows->count() * self::KM_LIMIT),
-            'scale' => max(self::KM_LIMIT, (float) $rows->max('km')),
-            'limit' => self::KM_LIMIT,
+            'coefficient' => $rows->isEmpty() ? 0.0 : $totalKm / $rows->sum('limit'),
+            'scale' => max(self::KM_LIMIT, (float) $rows->max('limit'), (float) $rows->max('km')),
         ];
     }
 }

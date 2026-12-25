@@ -7,6 +7,7 @@ use App\Enums\TripStatus;
 use App\Enums\VehicleOwnerType;
 use App\Enums\VehicleStatus;
 use App\Enums\VehicleType;
+use App\Filament\Pages\VehicleDispatchBoard;
 use App\Filament\Widgets\BillingOverviewStatsWidget;
 use App\Filament\Widgets\DispatchActionRequiredWidget;
 use App\Filament\Widgets\ExternalRevenueChartWidget;
@@ -23,6 +24,7 @@ use App\Filament\Widgets\TripKmTrendChartWidget;
 use App\Filament\Widgets\TripOperatingTimeChartWidget;
 use App\Filament\Widgets\TripTrendChartWidget;
 use App\Filament\Widgets\VehicleKmOverChartWidget;
+use App\Filament\Widgets\VehicleKmOverCostTrendChartWidget;
 use App\Filament\Widgets\VehicleStatusChartWidget;
 use App\Models\Area;
 use App\Models\Customer;
@@ -33,6 +35,7 @@ use App\Models\Trip;
 use App\Models\TripCheckpoint;
 use App\Models\User;
 use App\Models\Vehicle;
+use App\Models\VehicleKmCycle;
 use Carbon\Carbon;
 use Database\Seeders\RolePermissionMatrixSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -609,6 +612,42 @@ test('vehicle km over chart ranks tracked company vehicles and totals the over-l
         ->assertSee('99H-HIGH')
         ->assertSee('2.000.000 đ')
         ->assertDontSee('29H-ASGT');
+});
+
+test('km over ranking and dispatch board use the limit of each vehicle', function () {
+    $vehicle = Vehicle::factory()->create([
+        'plate_number' => '29H-4000', 'type' => VehicleOwnerType::Company, 'owner' => 'CLC', 'is_active' => true,
+        'monthly_start_km' => 100000, 'current_mileage' => 103700, 'km_limit' => 4000,
+    ]);
+
+    $data = (fn (): array => $this->getViewData())->call(new VehicleKmOverChartWidget);
+    expect($data['rows'][0])->toMatchArray(['limit' => 4000, 'level' => 'light'])
+        ->and($data['overCost'])->toBe(0.0)
+        ->and($data['coefficient'])->toBe(3700 / 4000)
+        ->and(VehicleDispatchBoard::getKmOverData($vehicle))->toMatchArray(['status' => 'notice', 'fillPercent' => 93]);
+
+    $vehicle->update(['current_mileage' => 104100]);
+    expect((fn (): array => $this->getViewData())->call(new VehicleKmOverChartWidget)['overCost'])->toBe(1_000_000.0)
+        ->and(VehicleDispatchBoard::getKmOverData($vehicle)['tooltip'])->toContain('≥ 4.000 km');
+});
+
+test('km over cost chart totals each cycle and leaves unrecorded months empty', function () {
+    $this->travelTo(Carbon::parse('2026-12-25 10:00:00'));
+    $cycle = fn (string $start, int $fee, bool $tracked = true) => VehicleKmCycle::factory()->create([
+        'cycle_start' => $start, 'cycle_end' => Carbon::parse($start)->addMonth(), 'over_fee' => $fee, 'tracks_km_over' => $tracked,
+    ]);
+    $cycle('2026-10-23 12:00:00', 5_000_000);
+    $cycle('2026-10-23 12:00:00', 2_000_000);
+    $cycle('2026-10-23 12:00:00', 9_000_000, tracked: false);
+    $cycle('2026-11-23 12:00:00', 0);
+    $cycle('2026-12-23 12:00:00', 300_000);
+
+    $data = (fn (): array => $this->getData())->call(new VehicleKmOverCostTrendChartWidget);
+
+    expect($data['labels'])->toBe(['T08/2026', 'T09/2026', 'T10/2026', 'T11/2026', 'T12/2026', 'T01/2027 (tạm tính)'])
+        ->and($data['datasets'][0]['data'])->toBe([null, null, null, 7_000_000, 0, 300_000]);
+
+    Livewire::test(VehicleKmOverCostTrendChartWidget::class)->assertSuccessful()->assertSee('tạm tính 300.000 đ');
 });
 
 test('vehicle status chart counts company vehicles by live trip state', function () {

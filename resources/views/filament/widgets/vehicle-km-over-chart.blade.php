@@ -1,6 +1,5 @@
 @php
     $fmt = fn (float $value): string => number_format($value, 0, ',', '.');
-    $limitPercent = $limit / $scale * 100;
     $rowClasses = [
         'red' => 'bg-rose-50 dark:bg-rose-500/10',
         'orange' => 'bg-orange-50 dark:bg-orange-500/10',
@@ -26,7 +25,7 @@
     <x-filament::section
         class="km-over-section"
         heading="Xếp hạng KM xe trong chu kỳ"
-        :description="'Tính từ ngày 23 · định mức ' . $fmt($limit) . ' km/xe · vượt ' . $fmt(\App\Filament\Widgets\VehicleKmOverChartWidget::OVER_FEE_PER_KM) . ' đ/km'"
+        :description="'Tính từ ngày 23 · định mức theo từng xe · vượt ' . $fmt(\App\Filament\Widgets\VehicleKmOverChartWidget::OVER_FEE_PER_KM) . ' đ/km'"
     >
         <div class="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-2">
             <div class="rounded-lg bg-gray-50 px-3 py-2 dark:bg-white/5">
@@ -37,7 +36,7 @@
                 <div class="text-xs text-gray-500 dark:text-gray-400">Tổng KM over</div>
                 <div class="font-mono text-lg font-bold text-gray-900 dark:text-white">{{ $fmt($totalKm) }}</div>
             </div>
-            <div class="rounded-lg bg-gray-50 px-3 py-2 dark:bg-white/5" title="Tổng KM over ÷ (số xe × {{ $fmt($limit) }} km)">
+            <div class="rounded-lg bg-gray-50 px-3 py-2 dark:bg-white/5" title="Tổng KM over ÷ tổng km định mức của các xe">
                 <div class="text-xs text-gray-500 dark:text-gray-400">Hệ số kiểm soát</div>
                 <div @class([
                     'font-mono text-lg font-bold',
@@ -64,7 +63,7 @@
                             <th class="hidden px-2 py-2 text-left sm:table-cell lg:hidden 2xl:table-cell">Chủ xe</th>
                             <th class="px-2 py-2 text-center">Tải trọng</th>
                             <th class="px-2 py-2 text-right">KM over</th>
-                            <th class="w-1/2 px-3 py-2 text-left">Định mức {{ $fmt($limit) }} km</th>
+                            <th class="w-1/2 px-3 py-2 text-left">So với định mức</th>
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-gray-100 dark:divide-white/5">
@@ -80,12 +79,12 @@
                                     'text-gray-900 dark:text-white' => $row['level'] !== 'red',
                                 ])>{{ $fmt($row['km']) }}</td>
                                 <td class="px-3 py-1.5">
-                                    <div class="relative h-3.5 rounded bg-gray-100 dark:bg-white/5">
+                                    <div class="relative h-3.5 rounded bg-gray-100 dark:bg-white/5" title="Định mức {{ $fmt($row['limit']) }} km">
                                         <div
                                             @class(['h-full rounded', $barClasses[$row['level']] ?? 'bg-sky-500'])
                                             style="width: {{ round($row['km'] / $scale * 100, 2) }}%"
                                         ></div>
-                                        <div class="absolute inset-y-[-2px] w-px bg-rose-500" style="left: {{ round($limitPercent, 2) }}%"></div>
+                                        <div class="absolute inset-y-[-2px] w-px bg-rose-500" style="left: {{ round($row['limit'] / $scale * 100, 2) }}%"></div>
                                     </div>
                                 </td>
                             </tr>

@@ -29,6 +29,14 @@ class VehicleKmCycleRecorder
     }
 
     /**
+     * Tên tháng của kỳ là tháng của mốc 12:00 ngày 23 kết thúc kỳ (kỳ 23/10 → 23/11 là 11/2026).
+     */
+    public static function monthOf(CarbonInterface $cycleStart, string $format = 'm/Y'): string
+    {
+        return $cycleStart->copy()->addMonthNoOverflow()->format($format);
+    }
+
+    /**
      * Ghi kỳ từ km đầu kỳ hiện có của xe (monthly_start_km) đến km cuối kỳ cho trước.
      * Bỏ qua xe chưa có km đầu kỳ, hoặc kỳ đã chốt xong (bản lưu đã tới mốc 12:00 ngày 23 cuối kỳ).
      * Không so km cuối với km đầu kỳ của xe: xe chưa chạy km nào lúc lưu tạm cũng bằng nhau, sẽ kẹt ở 0 km đến hết kỳ.
@@ -52,7 +60,7 @@ class VehicleKmCycleRecorder
             'cycle_start' => $cycleStart,
             'cycle_end' => $cycleEnd,
             'tracks_km_over' => $vehicle->tracksKmOver(),
-            'km_limit' => VehicleKmOverChartWidget::KM_LIMIT,
+            'km_limit' => $vehicle->km_limit,
             'over_fee_per_km' => VehicleKmOverChartWidget::OVER_FEE_PER_KM,
             'vehicle_owner' => $vehicle->owner,
         ])->applyKm((float) $vehicle->monthly_start_km, $endKm)->save();

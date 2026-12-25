@@ -9,6 +9,7 @@ use App\Enums\TripStatus;
 use App\Enums\VehicleOwnerType;
 use App\Enums\VehicleStatus;
 use App\Enums\VehicleType;
+use App\Filament\Widgets\VehicleKmOverChartWidget;
 use App\Models\Concerns\LogsChanges;
 use App\Services\Shift\ShiftScheduleService;
 use App\Services\Vehicle\TransportCardsCache;
@@ -34,6 +35,7 @@ class Vehicle extends Model
     private bool $hasFrozenActiveTrip = false;
 
     protected $attributes = [
+        'km_limit' => VehicleKmOverChartWidget::KM_LIMIT,
         'current_mileage' => 10000,
     ];
 
@@ -159,6 +161,7 @@ class Vehicle extends Model
         'fuel_type',
         'current_mileage',
         'monthly_start_km',
+        'km_limit',
         'gps_lat',
         'gps_lng',
         'gps_speed',
@@ -194,6 +197,7 @@ class Vehicle extends Model
             'box_height' => 'integer',
             'current_mileage' => 'decimal:2',
             'monthly_start_km' => 'decimal:2',
+            'km_limit' => 'integer',
             'gps_lat' => 'decimal:7',
             'gps_lng' => 'decimal:7',
             'gps_speed' => 'decimal:2',
@@ -576,7 +580,7 @@ class Vehicle extends Model
     {
         return [
             'plate_number', 'registration_number', 'vehicle_type', 'owner', 'type', 'load_capacity',
-            'current_mileage', 'monthly_start_km', 'current_driver_id', 'even_driver_id', 'odd_driver_id',
+            'current_mileage', 'monthly_start_km', 'km_limit', 'current_driver_id', 'even_driver_id', 'odd_driver_id',
             'external_driver_name', 'is_active', 'status', 'off_reason', 'notes',
         ];
     }

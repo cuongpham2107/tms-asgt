@@ -2,7 +2,6 @@
 
 namespace App\Console\Commands;
 
-use App\Filament\Widgets\VehicleKmOverChartWidget;
 use App\Models\Vehicle;
 use App\Services\Km\VehicleKmCycleRecorder;
 use Illuminate\Console\Attributes\Description;
@@ -36,7 +35,7 @@ class RecordVehicleKmCycleCommand extends Command
                 number_format((float) $vehicle->monthly_start_km, 0, ',', '.'),
                 number_format((float) $vehicle->current_mileage, 0, ',', '.'),
                 number_format(max(0, (float) $vehicle->current_mileage - (float) $vehicle->monthly_start_km), 0, ',', '.'),
-                number_format(max(0, (float) $vehicle->current_mileage - (float) $vehicle->monthly_start_km - VehicleKmOverChartWidget::KM_LIMIT), 0, ',', '.'),
+                number_format(max(0, (float) $vehicle->current_mileage - (float) $vehicle->monthly_start_km - $vehicle->km_limit), 0, ',', '.'),
             ])->all(),
         );
 

@@ -54,7 +54,7 @@ beforeEach(function (): void {
     $this->artisan('vehicles:record-km-cycle')->assertSuccessful();
 
     $this->importer = app(CycleStartKmImporter::class);
-    $this->import = fn (array $rows): array => $this->importer->import(startKmFile($rows), '2026-11-23 12:00:00');
+    $this->import = fn (array $rows, string $cycleStart = '2026-11-23 12:00:00'): array => $this->importer->import(startKmFile($rows), $cycleStart);
 });
 
 it('updates the start km and recalculates both the running and the previous cycle', function (): void {
@@ -137,15 +137,67 @@ it('keeps the confirmed km when the snapshot runs again that day', function (): 
         ->and(kmCycle($this->vehicle, '2026-10-23 12:00:00')->end_km)->toEqual(13300.0);
 });
 
-it('refuses to save a file previewed in an earlier cycle', function (): void {
-    $this->travelTo(Carbon::parse('2026-12-23 12:15:00'));
+it('creates a month the system never recorded, ending at the next start km', function (): void {
+    VehicleKmCycle::query()->where('vehicle_id', $this->vehicle->id)->update(['km_limit' => 4000]);
 
-    expect(($this->import)([['29E12067', 13300]])['errors'][0])->toContain('Đã sang kỳ KM over mới')
+    // Km đầu tháng 11 do hệ thống tự cắt là 10.000
+    expect(($this->import)([['29E12067', 5500]], '2026-09-23 12:00:00'))->toBe(['updated' => 1, 'errors' => []])
+        ->and(kmCycle($this->vehicle, '2026-09-23 12:00:00'))
+        ->start_km->toEqual(5500.0)
+        ->end_km->toEqual(10000.0)
+        ->km_limit->toBe(4000)
+        ->over_km->toEqual(500.0)
+        ->over_fee->toBe(5_000_000)
+        ->start_km_confirmed_at->not->toBeNull()
+        ->and(kmCycle($this->vehicle, '2026-09-23 12:00:00')->cycle_end->toDateTimeString())->toBe('2026-10-23 12:00:00')
+        ->and(kmCycle($this->vehicle, '2026-10-23 12:00:00')->start_km)->toEqual(10000.0)
         ->and($this->vehicle->fresh()->monthly_start_km)->toEqual(13500.0);
 });
 
+it('gives the same result whichever month is imported first', function (array $order): void {
+    $files = ['2026-09-23 12:00:00' => 5500, '2026-10-23 12:00:00' => 9800];
+    foreach ($order as $cycleStart) {
+        expect(($this->import)([['29E12067', $files[$cycleStart]]], $cycleStart)['errors'])->toBe([]);
+    }
+
+    expect(kmCycle($this->vehicle, '2026-09-23 12:00:00'))
+        ->end_km->toEqual(9800.0)
+        ->km_run->toEqual(4300.0)
+        ->and(kmCycle($this->vehicle, '2026-10-23 12:00:00'))
+        ->start_km->toEqual(9800.0)
+        ->end_km->toEqual(13500.0)
+        ->over_fee->toBe(7_000_000)
+        ->and($this->vehicle->fresh()->monthly_start_km)->toEqual(13500.0);
+})->with([
+    'older month first' => [['2026-09-23 12:00:00', '2026-10-23 12:00:00']],
+    'newer month first' => [['2026-10-23 12:00:00', '2026-09-23 12:00:00']],
+]);
+
+it('rejects a past month it cannot close', function (string $cycleStart, float $km, string $message): void {
+    expect(($this->import)([['29E12067', $km]], $cycleStart))
+        ->updated->toBe(0)
+        ->errors->{0}->toContain($message);
+})->with([
+    'no km for the following month' => ['2026-08-23 12:00:00', 5000, 'hãy import km đầu kỳ tháng 10/2026 trước'],
+    'start above the end of the month' => ['2026-09-23 12:00:00', 10001, 'lớn hơn km cuối kỳ (10.000,0)'],
+    'not the start of a cycle' => ['2026-10-01 00:00:00', 9000, 'hãy chọn lại tháng'],
+    'future month' => ['2026-12-23 12:00:00', 13500, 'hãy chọn lại tháng'],
+]);
+
+it('still saves to the chosen month when a new cycle starts before saving', function (): void {
+    $this->travelTo(Carbon::parse('2026-12-23 12:00:00'));
+    $this->artisan('vehicles:snapshot-monthly-km')->assertSuccessful();
+    $this->travelTo(Carbon::parse('2026-12-23 12:15:00'));
+
+    expect(($this->import)([['29E12067', 13300]])['updated'])->toBe(1)
+        ->and(kmCycle($this->vehicle, '2026-11-23 12:00:00'))
+        ->start_km->toEqual(13300.0)
+        ->end_km->toEqual(13600.0)
+        ->and($this->vehicle->fresh()->monthly_start_km)->toEqual(13600.0);
+});
+
 it('reports a file without the two required columns', function (): void {
-    expect($this->importer->preview(startKmFile([['29E12067', 13300]], ['Biển số xe', 'Số km']))['error'])->toContain('Biển số xe, Km đầu kỳ');
+    expect($this->importer->preview(startKmFile([['29E12067', 13300]], ['Biển số xe', 'Số km']), '2026-11-23 12:00:00')['error'])->toContain('Biển số xe, Km đầu kỳ');
 });
 
 describe('page', function (): void {
@@ -168,17 +220,89 @@ describe('page', function (): void {
             ->assertMountedActionModalSee(['5.000.000 → 3.000.000', 'Lưu 1 xe']);
         expect($this->vehicle->fresh()->monthly_start_km)->toEqual(13500.0);
 
-        $page->callMountedAction()->assertNotified('Đã cập nhật km đầu kỳ cho 1 xe');
+        $page->callMountedAction()->assertNotified('Đã cập nhật km đầu kỳ tháng 12/2026 cho 1 xe');
         expect($this->vehicle->fresh()->monthly_start_km)->toEqual(13300.0);
     });
 
-    it('hides the import without permission and outside the running cycle', function (): void {
+    it('imports a month that is not listed yet and then shows it', function (): void {
+        $this->user->givePermissionTo(CycleStartKmImporter::PERMISSION);
+        $file = UploadedFile::fake()->createWithContent('km.xlsx', file_get_contents(startKmFile([['29E12067', 6000]])));
+
+        Livewire::test(VehicleKmCycleReport::class)
+            ->loadTable()
+            ->mountAction(TestAction::make('importStartKm')->table())
+            ->fillForm(['cycle_start' => '2026-09-23 12:00:00', 'file' => $file])
+            ->goToNextWizardStep()
+            ->callMountedAction()
+            ->assertNotified('Đã cập nhật km đầu kỳ tháng 10/2026 cho 1 xe')
+            ->assertSet('month', '2026-10')
+            ->assertCanSeeTableRecords([kmCycle($this->vehicle, '2026-09-23 12:00:00')])
+            ->assertSee('Tháng 10/2026 · kỳ 12:00 23/09/2026');
+    });
+
+    it('hides the import without permission', function (): void {
         Livewire::test(VehicleKmCycleReport::class)->assertTableActionHidden('importStartKm');
 
         $this->user->givePermissionTo(CycleStartKmImporter::PERMISSION);
-        Livewire::test(VehicleKmCycleReport::class)
-            ->assertTableActionVisible('importStartKm')
-            ->callAction('month_2026_11')
-            ->assertTableActionHidden('importStartKm');
+        Livewire::test(VehicleKmCycleReport::class)->assertTableActionVisible('importStartKm');
+    });
+
+    it('applies an edited km limit to the running cycle and the following ones', function (): void {
+        $this->user->givePermissionTo(CycleStartKmImporter::PERMISSION);
+        $running = kmCycle($this->vehicle, '2026-11-23 12:00:00');
+
+        Livewire::test(VehicleKmCycleReport::class)->loadTable()
+            ->callAction(TestAction::make('editKmLimit')->table($running), ['km_limit' => '4000'])
+            ->assertHasNoFormErrors();
+
+        $this->vehicle->refresh()->update(['current_mileage' => 18000]);
+        $this->travelTo(Carbon::parse('2026-12-23 12:00:00'));
+        $this->artisan('vehicles:snapshot-monthly-km')->assertSuccessful();
+        $this->travelTo(Carbon::parse('2026-12-23 12:10:00'));
+        $this->artisan('vehicles:record-km-cycle')->assertSuccessful();
+
+        expect($running->fresh())
+            ->km_limit->toBe(4000)
+            ->over_km->toEqual(500.0)
+            ->over_fee->toBe(5_000_000)
+            ->and(kmCycle($this->vehicle, '2026-12-23 12:00:00')->km_limit)->toBe(4000)
+            ->and(kmCycle($this->vehicle, '2026-10-23 12:00:00')->km_limit)->toBe(3000)
+            ->and(kmCycle($this->other, '2026-12-23 12:00:00')->km_limit)->toBe(3000);
+    });
+
+    it('recalculates only the edited past cycle', function (): void {
+        $this->user->givePermissionTo(CycleStartKmImporter::PERMISSION);
+        $past = kmCycle($this->vehicle, '2026-10-23 12:00:00');
+
+        Livewire::test(VehicleKmCycleReport::class, ['month' => '2026-11'])->loadTable()
+            ->callAction(TestAction::make('editKmLimit')->table($past), ['km_limit' => '3400'])
+            ->assertHasNoFormErrors();
+
+        expect($past->fresh())->km_limit->toBe(3400)->over_fee->toBe(1_000_000)
+            ->and($this->vehicle->fresh()->km_limit)->toBe(3000);
+    });
+
+    it('rejects an invalid km limit', function (?string $input): void {
+        $this->user->givePermissionTo(CycleStartKmImporter::PERMISSION);
+        $running = kmCycle($this->vehicle, '2026-11-23 12:00:00');
+
+        Livewire::test(VehicleKmCycleReport::class)->loadTable()
+            ->callAction(TestAction::make('editKmLimit')->table($running), ['km_limit' => $input])
+            ->assertHasFormErrors(['km_limit']);
+
+        expect($running->fresh()->km_limit)->toBe(3000)
+            ->and($this->vehicle->fresh()->km_limit)->toBe(3000);
+    })->with([
+        'blank' => [null],
+        'thousand separator' => ['4.000'],
+        'too small' => ['4'],
+        'negative' => ['-4000'],
+    ]);
+
+    it('hides the km limit form without permission', function (): void {
+        $running = kmCycle($this->vehicle, '2026-11-23 12:00:00');
+
+        Livewire::test(VehicleKmCycleReport::class)->loadTable()
+            ->assertActionHidden(TestAction::make('editKmLimit')->table($running));
     });
 });

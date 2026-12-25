@@ -58,6 +58,11 @@ class VehicleDispatchBoard extends Page implements HasTable
     use HasVehicleDispatchRows;
     use InteractsWithTable;
 
+    /** Xe còn cách định mức KM over chừng này km thì tô vàng / tô cam. */
+    private const KM_OVER_LIGHT_MARGIN = 400;
+
+    private const KM_OVER_ORANGE_MARGIN = 200;
+
     /** Nền ô cảnh báo theo mức của getAlertLevel(). */
     public const ALERT_CELL_CLASSES = [
         'light' => 'alert-cell bg-yellow-100 text-yellow-900 font-bold select-none',
@@ -1782,6 +1787,14 @@ class VehicleDispatchBoard extends Page implements HasTable
     }
 
     /**
+     * Mức cảnh báo KM over so với km định mức của chính xe đó.
+     */
+    public static function getKmOverLevel(float $km, int $kmLimit): ?string
+    {
+        return self::getAlertLevel($km, $kmLimit - self::KM_OVER_LIGHT_MARGIN, $kmLimit - self::KM_OVER_ORANGE_MARGIN, $kmLimit);
+    }
+
+    /**
      * Làm tròn như getSpeed() để màu khớp số đang hiển thị.
      */
     public static function getSpeedAlertClass(Vehicle $record): string
@@ -1974,12 +1987,13 @@ class VehicleDispatchBoard extends Page implements HasTable
         }
 
         $delta = max(0.0, $currentKm - $startKm);
-        // Tỉ lệ đã chạy so với định mức 3.000 km, dùng tô nền ô (1.500 km = nửa ô).
-        $fillPercent = (int) round(min($delta / 3000, 1) * 100);
+        $kmLimit = $record->km_limit;
+        // Tỉ lệ đã chạy so với định mức của xe, dùng tô nền ô (chạy nửa định mức = nửa ô).
+        $fillPercent = (int) round(min($delta / $kmLimit, 1) * 100);
         $formattedDelta = number_format($delta, 0, ',', '.');
         $tooltipDetails = 'Đã chạy: '.$formattedDelta.' km | Đầu chu kỳ (ngày 23): '.number_format($startKm, 0, ',', '.').' km | Hiện tại: '.number_format($currentKm, 0, ',', '.').' km';
 
-        $level = self::getAlertLevel($delta, 2600, 2800, 3000);
+        $level = self::getKmOverLevel($delta, $kmLimit);
 
         return [
             'text' => $formattedDelta,
@@ -1992,9 +2006,9 @@ class VehicleDispatchBoard extends Page implements HasTable
             },
             'cellClass' => $level ? 'km-over-cell '.self::ALERT_CELL_CLASSES[$level] : 'text-gray-700 dark:text-gray-300 font-semibold',
             'tooltip' => match ($level) {
-                'red' => '⚠️ VƯỢT ĐỊNH MỨC (≥ 3.000 km) — ',
-                'orange' => '⚡ SẮP ĐẾN HẠN MỨC (≥ 2.800 km) — ',
-                'light' => 'Gần hạn mức (≥ 2.600 km) — ',
+                'red' => '⚠️ VƯỢT ĐỊNH MỨC (≥ '.number_format($kmLimit, 0, ',', '.').' km) — ',
+                'orange' => '⚡ SẮP ĐẾN HẠN MỨC (≥ '.number_format($kmLimit - self::KM_OVER_ORANGE_MARGIN, 0, ',', '.').' km) — ',
+                'light' => 'Gần hạn mức (≥ '.number_format($kmLimit - self::KM_OVER_LIGHT_MARGIN, 0, ',', '.').' km) — ',
                 default => '',
             }.$tooltipDetails,
             'fillPercent' => $fillPercent,

@@ -85,6 +85,7 @@ class ActivityLogFormatter
             'end_time' => 'Kết thúc ca',
             'current_mileage' => 'Km hiện tại của xe',
             'monthly_start_km' => 'Km đầu chu kỳ (ngày 23)',
+            'km_limit' => 'Km định mức mỗi kỳ',
             'is_active' => 'Đang hoạt động',
             'total' => 'Tổng tiền',
             'waiting_minutes' => 'Phút chờ tính tiền',
@@ -223,7 +224,7 @@ class ActivityLogFormatter
             return number_format((float) $value, 2, ',', '.').' kg';
         }
 
-        if (in_array($field, ['total_km', 'total_km_loaded', 'total_km_empty', 'start_km', 'end_km', 'loaded_km', 'km_reading', 'current_mileage', 'monthly_start_km']) && is_numeric($value)) {
+        if (in_array($field, ['total_km', 'total_km_loaded', 'total_km_empty', 'start_km', 'end_km', 'loaded_km', 'km_reading', 'current_mileage', 'monthly_start_km', 'km_limit']) && is_numeric($value)) {
             return number_format((float) $value, 1, ',', '.').' km';
         }
 
