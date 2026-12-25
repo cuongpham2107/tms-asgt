@@ -91,7 +91,7 @@ it('lists the latest cycle for km over vehicles and exports it', function (): vo
         ->assertCanNotSeeTableRecords([$asgtCycle, $octoberCycle])
         ->callTableAction('exportExcel')
         ->assertFileDownloaded('Chot-KM-over-thang-11-2026.xlsx')
-        ->callAction('month_2026_10')
+        ->call('selectPeriod', 10, 2026)
         ->assertSet('month', '2026-10')
         ->assertCanSeeTableRecords([$octoberCycle])
         ->assertCanNotSeeTableRecords([$leasedCycle]);
@@ -156,4 +156,20 @@ it('keeps updating a vehicle that had not moved when the running cycle was first
     $this->travelTo(Carbon::parse('2026-12-23 12:00:00'));
     $this->artisan('vehicles:snapshot-monthly-km')->assertSuccessful();
     expect($cycle())->km_run->toEqual(3500.0)->over_fee->toBe(5_000_000);
+});
+
+it('shows an empty month instead of falling back to another one', function (): void {
+    Gate::before(fn () => true);
+    $this->actingAs(User::factory()->create());
+    $this->artisan('vehicles:snapshot-monthly-km')->assertSuccessful();
+    $cycle = VehicleKmCycle::firstWhere('vehicle_id', $this->leased->id);
+
+    Livewire::test(VehicleKmCycleReport::class)
+        ->loadTable()
+        ->assertCanSeeTableRecords([$cycle])
+        ->call('selectPeriod', 1, 2026)
+        ->assertCanNotSeeTableRecords([$cycle])
+        ->assertSee('Chưa có số liệu tháng 01/2026')
+        ->call('selectPeriod', 13, 2026)
+        ->assertCanSeeTableRecords([$cycle]);
 });

@@ -12,7 +12,6 @@ use BackedEnum;
 use BezhanSalleh\FilamentShield\Traits\HasPageShield;
 use Carbon\Carbon;
 use Filament\Actions\Action;
-use Filament\Actions\ActionGroup;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
@@ -61,10 +60,7 @@ class VehicleKmCycleReport extends Page implements HasTable
 
     private const int MAX_KM_LIMIT = 100000;
 
-    /** @var array<string, array{start: string, short: string, label: string}>|null */
-    protected ?array $cycleOptionsCache = null;
-
-    /** Tháng KM over đang xem (Y-m, tháng của mốc chốt cuối kỳ); trống thì lấy kỳ mới nhất. */
+    /** Tháng KM over đang xem (Y-m, tháng của mốc chốt cuối kỳ); trống thì lấy kỳ mới nhất đã có số liệu. */
     #[Url]
     public ?string $month = null;
 
@@ -82,7 +78,7 @@ class VehicleKmCycleReport extends Page implements HasTable
         return $table
             ->query(fn (): Builder => VehicleKmCycle::query()
                 ->with('vehicle')
-                ->where('cycle_start', $this->selectedCycleStart() ?? '1970-01-01 00:00:00'))
+                ->where('cycle_start', $this->selectedCycleStart()))
             ->defaultSort('km_run', 'desc')
             ->paginated([25, 50, 100, 'all'])
             ->defaultPaginationPageOption(50)
@@ -130,30 +126,26 @@ class VehicleKmCycleReport extends Page implements HasTable
                     ->action(fn (): StreamedResponse => $this->exportExcel()),
             ])
             ->recordActions([$this->editKmLimitAction()])
-            ->emptyStateHeading('Chưa có kỳ nào được chốt')
-            ->emptyStateDescription('Km của mỗi kỳ được lưu lúc job chốt km chạy (12:00 ngày 23 hằng tháng).');
+            ->emptyStateHeading(fn (): string => 'Chưa có số liệu tháng '.VehicleKmCycleRecorder::monthOf($this->selectedCycleStart()))
+            ->emptyStateDescription('Km của mỗi kỳ được lưu lúc job chốt km chạy (12:00 ngày 23 hằng tháng). Tháng cũ chưa có số liệu thì dùng "Import km đầu kỳ".');
     }
 
-    protected function getHeaderActions(): array
+    public function selectPeriod(int $monthNumber, int $year): void
     {
-        $options = $this->cycleOptions();
-        $selected = $this->selectedMonth();
+        $this->month = sprintf('%04d-%02d', $year, $monthNumber);
+        $this->checkpointSummary = null;
+        $this->resetPage();
+    }
 
-        return [
-            ActionGroup::make(collect($options)->map(fn (array $option, string $month): Action => Action::make('month_'.str_replace('-', '_', $month))
-                ->label($option['label'])
-                ->color($month === $selected ? 'primary' : 'gray')
-                ->icon($month === $selected ? 'heroicon-m-check' : null)
-                ->action(function () use ($month): void {
-                    $this->month = $month;
-                    $this->checkpointSummary = null;
-                    $this->resetPage();
-                }))->values()->all())
-                ->label($selected !== null ? $options[$selected]['short'] : 'Chưa có kỳ chốt')
-                ->icon('heroicon-o-calendar-days')
-                ->color('primary')
-                ->button(),
-        ];
+    /**
+     * @return list<int>
+     */
+    public function yearOptions(): array
+    {
+        $selectedYear = (int) substr($this->selectedMonth(), 0, 4);
+        $currentYear = (int) VehicleKmCycleRecorder::monthOf(VehicleKmCycleRecorder::cycleStartFor(now()), 'Y');
+
+        return range(min($selectedYear, $currentYear - 2), max($selectedYear, $currentYear));
     }
 
     /**
@@ -229,7 +221,7 @@ class VehicleKmCycleReport extends Page implements HasTable
                             ->options(fn (): array => CycleStartKmImporter::importableCycles())
                             ->default(function (): string {
                                 $cycles = CycleStartKmImporter::importableCycles();
-                                $selected = (string) $this->selectedCycleStart();
+                                $selected = $this->selectedCycleStart()->toDateTimeString();
 
                                 return array_key_exists($selected, $cycles) ? $selected : array_key_first($cycles);
                             })
@@ -287,7 +279,6 @@ class VehicleKmCycleReport extends Page implements HasTable
 
                 $this->checkpointSummary = null;
                 if (! $hasErrors) {
-                    $this->cycleOptionsCache = null;
                     $this->month = VehicleKmCycleRecorder::monthOf(Carbon::parse($data['cycle_start']), 'Y-m');
                     $this->resetPage();
                 }
@@ -332,12 +323,14 @@ class VehicleKmCycleReport extends Page implements HasTable
         );
     }
 
-    public function getSubheading(): ?string
+    public function getSubheading(): string
     {
         $cycle = $this->selectedCycle();
 
+        $monthLabel = 'Tháng '.VehicleKmCycleRecorder::monthOf($this->selectedCycleStart());
+
         if ($cycle === null) {
-            return null;
+            return $monthLabel.' · chưa có số liệu';
         }
 
         $totals = VehicleKmCycle::query()
@@ -346,7 +339,7 @@ class VehicleKmCycleReport extends Page implements HasTable
             ->selectRaw('count(*) as vehicles, sum(case when over_km > 0 then 1 else 0 end) as over_vehicles, coalesce(sum(over_km), 0) as over_km, coalesce(sum(over_fee), 0) as over_fee')
             ->first();
 
-        return $this->cycleOptions()[$this->selectedMonth()]['short'].' · kỳ '.$this->periodText($cycle)
+        return $monthLabel.' · kỳ '.$this->periodText($cycle)
             .' · '.(int) $totals->vehicles.' xe tính KM over, '.(int) $totals->over_vehicles.' xe vượt '
             .self::km((float) $totals->over_km).' km · tiền vượt '.number_format((int) $totals->over_fee, 0, ',', '.').' đ';
     }
@@ -370,54 +363,37 @@ class VehicleKmCycleReport extends Page implements HasTable
             $this->differenceFor($record),
         ]);
 
-        $period = $cycle ? $this->periodText($cycle) : '';
-
         return app(SimpleTableExcelExporter::class)->download(
-            title: 'Chốt KM over '.mb_strtolower((string) ($this->selectedMonth() ? $this->cycleOptions()[$this->selectedMonth()]['short'] : '')).' (kỳ '.$period.')',
+            title: 'Chốt KM over tháng '.VehicleKmCycleRecorder::monthOf($this->selectedCycleStart()).($cycle ? ' (kỳ '.$this->periodText($cycle).')' : ''),
             headers: ['STT', 'Biển số', 'Chủ xe', 'Km định mức', 'Km đầu kỳ', 'Km cuối kỳ', 'Km đã chạy', 'Km vượt', 'Tiền vượt (đ)', 'Km theo mốc chuyến', 'Chênh lệch'],
             rows: $rows,
-            filename: 'Chot-KM-over-thang-'.($cycle?->cycle_start->copy()->addMonthNoOverflow()->format('m-Y') ?? now()->format('m-Y')).'.xlsx',
+            filename: 'Chot-KM-over-thang-'.VehicleKmCycleRecorder::monthOf($this->selectedCycleStart(), 'm-Y').'.xlsx',
         );
     }
 
     /**
-     * Các tháng đã có kỳ chốt, mới nhất trước. Tháng của kỳ là tháng của mốc 12:00 ngày 23 kết thúc kỳ
-     * (kỳ 23/10 → 23/11 là tháng 11).
-     *
-     * @return array<string, array{start: string, short: string, label: string}>
+     * Tháng đang xem (Y-m); chưa chọn hoặc không hợp lệ thì lấy kỳ mới nhất đã có số liệu.
      */
-    private function cycleOptions(): array
+    public function selectedMonth(): string
     {
-        return $this->cycleOptionsCache ??= VehicleKmCycle::query()
-            ->select('cycle_start')
-            ->distinct()
-            ->orderByDesc('cycle_start')
-            ->pluck('cycle_start')
-            ->map(fn ($start): Carbon => Carbon::parse($start))
-            ->mapWithKeys(function (Carbon $start): array {
-                $end = $start->copy()->addMonthNoOverflow();
+        if (preg_match('/^20\d{2}-(0[1-9]|1[0-2])$/', (string) $this->month)) {
+            return $this->month;
+        }
 
-                return [$end->format('Y-m') => [
-                    'start' => $start->toDateTimeString(),
-                    'short' => 'Tháng '.$end->format('m/Y'),
-                    'label' => 'Tháng '.$end->format('m/Y').' ('.$start->format('d/m').' → '.$end->format('d/m').')',
-                ]];
-            })
-            ->all();
+        $latest = VehicleKmCycle::query()->max('cycle_start');
+
+        return VehicleKmCycleRecorder::monthOf($latest ? Carbon::parse($latest) : VehicleKmCycleRecorder::cycleStartFor(now()), 'Y-m');
     }
 
-    private function selectedMonth(): ?string
+    /**
+     * Kỳ của một tháng bắt đầu lúc 12:00 ngày 23 tháng liền trước (tháng 11 là kỳ 23/10 → 23/11).
+     */
+    private function selectedCycleStart(): Carbon
     {
-        $options = $this->cycleOptions();
-
-        return array_key_exists((string) $this->month, $options) ? $this->month : array_key_first($options);
-    }
-
-    private function selectedCycleStart(): ?string
-    {
-        $month = $this->selectedMonth();
-
-        return $month === null ? null : $this->cycleOptions()[$month]['start'];
+        return Carbon::parse($this->selectedMonth().'-01')
+            ->subMonthNoOverflow()
+            ->setDay(VehicleKmCycleRecorder::CYCLE_DAY)
+            ->setTime(VehicleKmCycleRecorder::CYCLE_HOUR, 0);
     }
 
     /**
@@ -425,9 +401,7 @@ class VehicleKmCycleReport extends Page implements HasTable
      */
     private function selectedCycle(): ?VehicleKmCycle
     {
-        $start = $this->selectedCycleStart();
-
-        return $start === null ? null : VehicleKmCycle::query()->where('cycle_start', $start)->orderByDesc('cycle_end')->first();
+        return VehicleKmCycle::query()->where('cycle_start', $this->selectedCycleStart())->orderByDesc('cycle_end')->first();
     }
 
     /**
