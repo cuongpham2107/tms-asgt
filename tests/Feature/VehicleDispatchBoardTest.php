@@ -601,6 +601,12 @@ test('vehicle station resolves from driver station in users table', function () 
         'started_at' => VehicleDispatchBoard::getShiftWindow()[0]->copy()->addMinutes(10),
         'completed_at' => VehicleDispatchBoard::getShiftWindow()[0]->copy()->addMinutes(40),
     ]);
+    DriverShift::create([
+        'driver_id' => $driverBN->id,
+        'shift_type' => ShiftType::Full,
+        'start_time' => VehicleDispatchBoard::getShiftWindow()[0],
+        'end_time' => null,
+    ]);
     $vBN->load('trips.driver');
     expect(VehicleDispatchBoard::getDriverStation($vBN))->toBe('BN');
 
@@ -621,6 +627,12 @@ test('vehicle station resolves from driver station in users table', function () 
         'end_km' => 15000,
         'started_at' => VehicleDispatchBoard::getShiftWindow()[0]->copy()->addMinutes(10),
         'completed_at' => VehicleDispatchBoard::getShiftWindow()[0]->copy()->addMinutes(40),
+    ]);
+    DriverShift::create([
+        'driver_id' => $driverNoStation->id,
+        'shift_type' => ShiftType::Full,
+        'start_time' => VehicleDispatchBoard::getShiftWindow()[0],
+        'end_time' => null,
     ]);
     $vTN->load('trips.driver');
     expect(VehicleDispatchBoard::getDriverStation($vTN))->toBe('—');
@@ -870,6 +882,12 @@ test('vehicle dispatch board distinguishes idle vehicle and pending trip with di
         'end_km' => 12000,
         'started_at' => VehicleDispatchBoard::getShiftWindow()[0]->copy()->addMinutes(30),
         'completed_at' => VehicleDispatchBoard::getShiftWindow()[0]->copy()->addHour(),
+    ]);
+    DriverShift::create([
+        'driver_id' => $readyDriver->id,
+        'shift_type' => ShiftType::Full,
+        'start_time' => VehicleDispatchBoard::getShiftWindow()[0],
+        'end_time' => null,
     ]);
     $readyVehicle->load('trips.driver');
 
@@ -2477,6 +2495,52 @@ test('driver who moved to another vehicle only shows on the latest vehicle and t
     expect(VehicleDispatchBoard::getDriverName($rows['20C-OLD-01']))->toBe('—')
         ->and(VehicleDispatchBoard::getTripStatusLabel($rows['20C-OLD-01']))->toBe('Chờ chạy')
         ->and(VehicleDispatchBoard::getDriverName($rows['20H-NEW-01']))->toBe('Lê Văn Hưng');
+});
+
+test('driver whose shift ended is cleared from an idle vehicle, which goes back to Chờ chạy', function () {
+    $this->travelTo(now()->setTime(20, 27));
+    $driver = User::factory()->create(['name' => 'Chu Văn Toàn']);
+    $vehicle = Vehicle::factory()->create(['plate_number' => '20C-HALF-01', 'type' => VehicleOwnerType::Company, 'is_active' => true]);
+    $shift = DriverShift::create([
+        'driver_id' => $driver->id,
+        'shift_type' => ShiftType::MorningHalf,
+        'start_time' => now()->setTime(8, 0),
+        'end_time' => null,
+    ]);
+    Trip::factory()->create([
+        'vehicle_id' => $vehicle->id,
+        'driver_id' => $driver->id,
+        'status' => TripStatus::Completed,
+        'started_at' => now()->subHours(3),
+        'completed_at' => now()->subHours(2),
+        'end_km' => 1000,
+    ]);
+    $row = fn (): Vehicle => collect((new VehicleDispatchBoard)->getGroupedVehicles())
+        ->flatMap(fn (array $group) => $group['vehicles'])
+        ->firstWhere('plate_number', '20C-HALF-01');
+
+    // Còn ca: vẫn giữ tên và Sẵn sàng
+    expect(VehicleDispatchBoard::getDriverName($row()))->toBe('Chu Văn Toàn')
+        ->and(VehicleDispatchBoard::getShiftLabel($row()))->toBe('X/2')
+        ->and(VehicleDispatchBoard::getTripStatusLabel($row()))->toBe('Sẵn sàng');
+
+    // Hết ca, xe không còn đơn
+    $shift->update(['end_time' => now()->setTime(20, 0)]);
+
+    expect(VehicleDispatchBoard::getDriverName($row()))->toBe('—')
+        ->and(VehicleDispatchBoard::getShiftLabel($row()))->toBe('—')
+        ->and(VehicleDispatchBoard::getTripStatusLabel($row()))->toBe('Chờ chạy');
+
+    // Hết ca nhưng xe vẫn còn đơn: giữ tên lái xe
+    Trip::factory()->create([
+        'vehicle_id' => $vehicle->id,
+        'driver_id' => $driver->id,
+        'status' => TripStatus::ArrivedPickup,
+        'started_at' => now()->subHour(),
+    ]);
+
+    expect(VehicleDispatchBoard::getDriverName($row()))->toBe('Chu Văn Toàn')
+        ->and(VehicleDispatchBoard::getTripStatusLabel($row()))->not->toBe('Chờ chạy');
 });
 
 test('vehicle dispatch board puts driver columns after plate and merges driver name with duty station', function () {

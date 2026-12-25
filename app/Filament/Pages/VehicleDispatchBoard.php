@@ -2003,7 +2003,7 @@ class VehicleDispatchBoard extends Page implements HasTable
 
     /**
      * Lấy tài xế đang chạy xe trong khung ca 08:00 -> 08:00:
-     * ưu tiên chuyến đang chạy/chờ chạy (active_trip), sau đó đến chuyến đã hoàn thành trong ca,
+     * ưu tiên chuyến đang chạy/chờ chạy (active_trip), sau đó đến chuyến đã hoàn thành trong ca (lái còn mở ca),
      * rồi đến tài xế đang mở ca đã chọn xe này lúc vào ca.
      */
     public static function getShiftDriver(Vehicle $record): ?User
@@ -2029,7 +2029,8 @@ class VehicleDispatchBoard extends Page implements HasTable
 
         $completedTrip = self::getLatestCompletedTripInShift($record);
 
-        if ($completedTrip?->driver) {
+        // Lái đã hết ca thì trả xe về Chờ chạy; xe thuê không vào ca trên App nên không xét.
+        if ($completedTrip?->driver && ($record->isRent() || self::getOpenShift($completedTrip->driver) !== null)) {
             return $completedTrip->driver;
         }
 
@@ -2423,16 +2424,9 @@ class VehicleDispatchBoard extends Page implements HasTable
         return null;
     }
 
-    public static function getShiftLabel(Vehicle $record): string
+    private static function getOpenShift(User $driver): ?DriverShift
     {
-        $driver = self::getShiftDriver($record);
-
-        if ($driver === null) {
-            return '—';
-        }
-
-        // Chỉ hiển thị ca làm hiện tại của tài xế đang chạy xe này
-        $activeShift = $driver->relationLoaded('driverShifts')
+        return $driver->relationLoaded('driverShifts')
             ? $driver->driverShifts
                 ->filter(fn (DriverShift $s) => $s->start_time && $s->start_time->lte(now()) && $s->end_time === null)
                 ->sortByDesc('start_time')
@@ -2442,6 +2436,18 @@ class VehicleDispatchBoard extends Page implements HasTable
                 ->whereNull('end_time')
                 ->latest('start_time')
                 ->first();
+    }
+
+    public static function getShiftLabel(Vehicle $record): string
+    {
+        $driver = self::getShiftDriver($record);
+
+        if ($driver === null) {
+            return '—';
+        }
+
+        // Chỉ hiển thị ca làm hiện tại của tài xế đang chạy xe này
+        $activeShift = self::getOpenShift($driver);
 
         if ($activeShift?->shift_type) {
             return match ($activeShift->shift_type) {
