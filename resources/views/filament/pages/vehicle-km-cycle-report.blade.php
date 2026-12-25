@@ -1,32 +1,34 @@
 <x-filament-panels::page>
     @php
         [$selectedYear, $selectedMonth] = array_map('intval', explode('-', $this->selectedMonth()));
-        $selectClass = 'rounded-lg border-gray-300 py-1.5 text-sm shadow-sm dark:border-gray-600 dark:bg-gray-800';
     @endphp
 
-    <div class="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300">
-        <label for="km-cycle-month">Tháng</label>
-        <select
-            id="km-cycle-month"
-            wire:key="km-cycle-month-{{ $selectedYear }}-{{ $selectedMonth }}"
-            wire:change="selectPeriod($event.target.value, {{ $selectedYear }})"
-            class="{{ $selectClass }}"
-        >
-            @foreach (range(1, 12) as $m)
-                <option value="{{ $m }}" @selected($m === $selectedMonth)>Tháng {{ $m }}</option>
-            @endforeach
-        </select>
-        <label for="km-cycle-year">Năm</label>
-        <select
-            id="km-cycle-year"
-            wire:key="km-cycle-year-{{ $selectedYear }}-{{ $selectedMonth }}"
-            wire:change="selectPeriod({{ $selectedMonth }}, $event.target.value)"
-            class="{{ $selectClass }}"
-        >
-            @foreach ($this->yearOptions() as $y)
-                <option value="{{ $y }}" @selected($y === $selectedYear)>{{ $y }}</option>
-            @endforeach
-        </select>
+    <div class="flex flex-wrap items-center gap-3">
+        <x-filament::input.wrapper prefix="Tháng" prefix-icon="heroicon-m-calendar-days">
+            <x-filament::input.select
+                aria-label="Tháng"
+                id="km-cycle-month"
+                wire:key="km-cycle-month-{{ $selectedYear }}-{{ $selectedMonth }}"
+                wire:change="selectPeriod($event.target.value, {{ $selectedYear }})"
+            >
+                @foreach (range(1, 12) as $m)
+                    <option value="{{ $m }}" @selected($m === $selectedMonth)>{{ $m }}</option>
+                @endforeach
+            </x-filament::input.select>
+        </x-filament::input.wrapper>
+
+        <x-filament::input.wrapper prefix="Năm">
+            <x-filament::input.select
+                aria-label="Năm"
+                id="km-cycle-year"
+                wire:key="km-cycle-year-{{ $selectedYear }}-{{ $selectedMonth }}"
+                wire:change="selectPeriod({{ $selectedMonth }}, $event.target.value)"
+            >
+                @foreach ($this->yearOptions() as $y)
+                    <option value="{{ $y }}" @selected($y === $selectedYear)>{{ $y }}</option>
+                @endforeach
+            </x-filament::input.select>
+        </x-filament::input.wrapper>
     </div>
 
     <p class="text-sm text-gray-500 dark:text-gray-400">
