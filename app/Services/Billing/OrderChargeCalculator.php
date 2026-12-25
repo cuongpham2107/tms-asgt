@@ -553,7 +553,7 @@ class OrderChargeCalculator
         $freeUnloadingByPoint = [];
 
         foreach ($stops as $stop) {
-            $modeRate = $engineRates[$stop['mode']] ?? null;
+            $modeRate = $engineRates[$stop['mode'] ?? ''] ?? null;
             $modeTier = $modeRate?->tierFor($tonnage);
             $free = (int) ($modeTier['free_minutes'] ?? $stop['free']);
             $billable = max(0, $stop['minutes'] - $free);
