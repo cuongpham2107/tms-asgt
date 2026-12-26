@@ -15,9 +15,42 @@ export interface GpsLookupResult {
     reason?: GpsFailureReason;
 }
 
+export interface GpsLookupOptions {
+    timeoutMs?: number;
+    forceFresh?: boolean;
+}
+
 const MAX_CURRENT_ACCURACY_M = 800;
-const MAX_CACHED_AGE_MS = 180000;
+const MAX_CACHED_AGE_MS = 60000;
+const MAX_FALLBACK_CACHED_AGE_MS = 180000;
 const MAX_CACHED_ACCURACY_M = 300;
+const MAX_FRESH_FIX_AGE_MS = 120000;
+
+function extractUsablePosition(
+    pos: Location.LocationObject | null,
+    maxAgeMs: number,
+    maxAccuracyM: number
+): GpsCoordinates | null {
+    if (!pos?.coords || typeof pos.timestamp !== "number" || pos.timestamp <= 0) {
+        return null;
+    }
+
+    const ageMs = Date.now() - pos.timestamp;
+    if (ageMs < -60000 || ageMs > maxAgeMs) {
+        return null;
+    }
+
+    const acc = pos.coords.accuracy;
+    if (acc != null && acc > maxAccuracyM) {
+        return null;
+    }
+
+    return {
+        gps_lat: pos.coords.latitude,
+        gps_lng: pos.coords.longitude,
+        gps_accuracy: acc != null ? Math.round(acc) : null,
+    };
+}
 
 /**
  * Hiển thị thông báo yêu cầu bật Định vị (GPS) hoặc cấp quyền vị trí kèm nút mở Cài đặt.
@@ -46,20 +79,28 @@ export function promptEnableGps(reason?: GpsFailureReason) {
 }
 
 /**
- * Kiểm tra bắt buộc dịch vụ GPS + quyền vị trí và lấy toạ độ nhanh, chính xác:
+ * Kiểm tra bắt buộc dịch vụ GPS + quyền vị trí và lấy toạ độ nhanh, tránh gửi nhầm vị trí cache cũ:
  * 1. Bắt buộc bật dịch vụ Định vị (Location.hasServicesEnabledAsync) và cấp quyền Foreground.
  *    Nếu tắt hoặc từ chối quyền -> trả về { ok: false, coords: null, reason }.
- * 2. ƯU TIÊN KIỂM TRA CACHE TRƯỚC (Location.getLastKnownPositionAsync, maxAge 120s, requiredAccuracy 300m):
- *    -> Nếu có vị trí mới gần đây, trả về NGAY LẬP TỨC (~10-20ms), không bắt người dùng chờ chip GPS.
- * 3. Nếu chưa có cache, lấy vị trí hiện tại với Accuracy.Balanced (Fused Provider / WiFi / Trạm phát),
- *    timeout tối đa 1500ms thay vì 3500ms để không làm đơ giao diện.
- * 4. Nếu timeout, thử fallback sang vị trí cache gần nhất bất kỳ.
- * 5. Nếu vẫn không có sóng vệ tinh dù đã bật GPS, trả về { ok: true, coords: null } để không làm kẹt thao tác tài xế
- *    (Server sẽ đối chiếu qua thiết bị định vị EUP của xe).
+ * 2. Khi không bắt buộc làm mới (forceFresh = false), kiểm tra cache mới trong 60s (sai số <= 300m).
+ * 3. Nếu chưa có cache còn hạn (hoặc forceFresh = true), lấy vị trí hiện tại (timeout mặc định 3.5s / 5s khi thử lại)
+ *    và loại bỏ toạ độ quá cũ hoặc sai số > 800m.
+ * 4. Nếu timeout (kho kín/mái tôn) và không forceFresh, chỉ fallback cache tối đa 3 phút (sai số <= 800m).
+ * 5. Nếu vẫn không có vị trí mới hợp lệ, trả về { ok: true, coords: null } để server đối chiếu theo EUP
+ *    thay vì gửi nhầm toạ độ cũ từ điểm dừng trước.
  */
 export async function getRequiredGpsCoordinates(
-    timeoutMs: number = 1000
+    timeoutOrOptions: number | GpsLookupOptions = 3500
 ): Promise<GpsLookupResult> {
+    const forceFresh =
+        typeof timeoutOrOptions === "object"
+            ? Boolean(timeoutOrOptions.forceFresh)
+            : false;
+    const timeoutMs =
+        typeof timeoutOrOptions === "number"
+            ? timeoutOrOptions
+            : (timeoutOrOptions.timeoutMs ?? (forceFresh ? 5000 : 3500));
+
     try {
         const servicesEnabled = await Location.hasServicesEnabledAsync().catch(
             () => true
@@ -76,43 +117,37 @@ export async function getRequiredGpsCoordinates(
             return { ok: false, coords: null, reason: "permission_denied" };
         }
 
-        // 1. Đọc toạ độ cache gần nhất trước (siêu nhanh ~10-20ms)
-        try {
-            const last = await Location.getLastKnownPositionAsync({
-                maxAge: MAX_CACHED_AGE_MS,
-                requiredAccuracy: MAX_CACHED_ACCURACY_M,
-            });
-            if (last?.coords) {
-                const acc = last.coords.accuracy;
-                const ageMs = Date.now() - (last.timestamp || 0);
-                if ((acc == null || acc <= MAX_CACHED_ACCURACY_M) && ageMs <= MAX_CACHED_AGE_MS) {
-                    return {
-                        ok: true,
-                        coords: {
-                            gps_lat: last.coords.latitude,
-                            gps_lng: last.coords.longitude,
-                            gps_accuracy: acc != null ? Math.round(acc) : null,
-                        },
-                    };
+        // 1. Đọc toạ độ cache rất mới (<= 60s) trước nếu không yêu cầu forceFresh
+        if (!forceFresh) {
+            try {
+                const last = await Location.getLastKnownPositionAsync({
+                    maxAge: MAX_CACHED_AGE_MS,
+                    requiredAccuracy: MAX_CACHED_ACCURACY_M,
+                });
+                const cached = extractUsablePosition(
+                    last,
+                    MAX_CACHED_AGE_MS,
+                    MAX_CACHED_ACCURACY_M
+                );
+                if (cached) {
+                    return { ok: true, coords: cached };
                 }
-            }
-        } catch { }
+            } catch { }
+        }
 
-        // 2. Nếu chưa có cache còn hạn, lấy toạ độ với độ chính xác Balanced (Fused Location)
+        // 2. Lấy toạ độ hiện tại (High khi bấm Thử lại sau lỗi geofence, Balanced cho thao tác thường)
         const getCurrentPromise = (async (): Promise<GpsCoordinates | null> => {
             try {
                 const pos = await Location.getCurrentPositionAsync({
-                    accuracy: Location.Accuracy.Balanced,
+                    accuracy: forceFresh
+                        ? Location.Accuracy.High
+                        : Location.Accuracy.Balanced,
                 });
-                const acc = pos.coords.accuracy;
-                if (acc != null && acc > MAX_CURRENT_ACCURACY_M) {
-                    return null;
-                }
-                return {
-                    gps_lat: pos.coords.latitude,
-                    gps_lng: pos.coords.longitude,
-                    gps_accuracy: acc != null ? Math.round(acc) : null,
-                };
+                return extractUsablePosition(
+                    pos,
+                    MAX_FRESH_FIX_AGE_MS,
+                    MAX_CURRENT_ACCURACY_M
+                );
             } catch {
                 return null;
             }
@@ -132,23 +167,22 @@ export async function getRequiredGpsCoordinates(
             return { ok: true, coords: currentResult };
         }
 
-        // 3. Nếu timeout (kho kín/mái tôn), fallback lấy vị trí cache gần nhất khả dĩ
-        try {
-            const last = await Location.getLastKnownPositionAsync({
-                maxAge: MAX_CACHED_AGE_MS * 2,
-            });
-            if (last?.coords) {
-                const acc = last.coords.accuracy;
-                return {
-                    ok: true,
-                    coords: {
-                        gps_lat: last.coords.latitude,
-                        gps_lng: last.coords.longitude,
-                        gps_accuracy: acc != null ? Math.round(acc) : null,
-                    },
-                };
-            }
-        } catch { }
+        // 3. Nếu timeout (kho kín/mái tôn) và không phải retry, chỉ fallback cache trong 3 phút
+        if (!forceFresh) {
+            try {
+                const last = await Location.getLastKnownPositionAsync({
+                    maxAge: MAX_FALLBACK_CACHED_AGE_MS,
+                });
+                const fallback = extractUsablePosition(
+                    last,
+                    MAX_FALLBACK_CACHED_AGE_MS,
+                    MAX_CURRENT_ACCURACY_M
+                );
+                if (fallback) {
+                    return { ok: true, coords: fallback };
+                }
+            } catch { }
+        }
 
         return { ok: true, coords: null };
     } catch {

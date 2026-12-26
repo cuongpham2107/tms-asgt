@@ -484,73 +484,84 @@ export default function TripDetailScreen() {
         }
     }, [vehicleKm, showCompleteModal]);
 
+    const doStart = async (forceFreshGps = false) => {
+        if (!tripId || !token || starting) return;
+        setStarting(true);
+        showLoading();
+        try {
+            const gpsRes = await getRequiredGpsCoordinates({
+                forceFresh: forceFreshGps,
+            });
+            if (!gpsRes.ok) {
+                promptEnableGps(gpsRes.reason);
+                return;
+            }
+            const body: any = {
+                checkpoint_type: "started",
+                occurred_at: localISO(),
+            };
+            if (gpsRes.coords) {
+                body.gps_lat = gpsRes.coords.gps_lat;
+                body.gps_lng = gpsRes.coords.gps_lng;
+                if (gpsRes.coords.gps_accuracy != null) {
+                    body.gps_accuracy = gpsRes.coords.gps_accuracy;
+                }
+            }
+            await api.trips.checkpoint(String(tripId), body, token);
+            await Promise.all([
+                load(),
+                api.shifts
+                    .current(token)
+                    .then((res) => setShift(res?.shift ?? null))
+                    .catch(() => null),
+            ]);
+        } catch (e: any) {
+            if (e.geofence) {
+                afterModalDismiss(() =>
+                    setGeofenceBlock({ kind: "start", error: e.geofence }),
+                );
+                return;
+            }
+            const msg = e.message || "";
+            let targetTripId: string | number | undefined = e.active_trip_id;
+            if (
+                !targetTripId &&
+                (msg.includes("chưa hoàn thiện chuyến") ||
+                    msg.includes("đang có chuyến hàng") ||
+                    msg.includes("đang chạy chuyến"))
+            ) {
+                try {
+                    const activeRes = await api.trips.active(token!);
+                    const data: any = activeRes?.data;
+                    targetTripId = Array.isArray(data) ? data[0]?.id : data?.id;
+                } catch {}
+            }
+            if (!targetTripId) {
+                const match = msg.match(/#(\d+)/);
+                if (match) targetTripId = match[1];
+            }
+            afterModalDismiss(() =>
+                showAlert("Không thể bắt đầu", msg, () => {
+                    if (targetTripId) {
+                        router.push({
+                            pathname: "/trip-detail",
+                            params: { id: String(targetTripId) },
+                        });
+                    }
+                }),
+            );
+        } finally {
+            setStarting(false);
+            hideLoading();
+        }
+    };
+
     const handleStart = () => {
         if (!tripId || !token || starting) return;
         showConfirm(
             "Xác nhận bắt đầu chuyến",
             "Bạn có chắc chắn muốn bắt đầu chuyến đi này?",
-            async () => {
-                setStarting(true);
-                showLoading();
-                try {
-                    const gpsRes = await getRequiredGpsCoordinates();
-                    if (!gpsRes.ok) {
-                        promptEnableGps(gpsRes.reason);
-                        return;
-                    }
-                    const body: any = {
-                        checkpoint_type: "started",
-                        occurred_at: localISO(),
-                    };
-                    if (gpsRes.coords) {
-                        body.gps_lat = gpsRes.coords.gps_lat;
-                        body.gps_lng = gpsRes.coords.gps_lng;
-                        if (gpsRes.coords.gps_accuracy != null) {
-                            body.gps_accuracy = gpsRes.coords.gps_accuracy;
-                        }
-                    }
-                    await api.trips.checkpoint(String(tripId), body, token);
-                    await Promise.all([
-                        load(),
-                        api.shifts
-                            .current(token)
-                            .then((res) => setShift(res?.shift ?? null))
-                            .catch(() => null),
-                    ]);
-                } catch (e: any) {
-                    const msg = e.message || "";
-                    let targetTripId: string | number | undefined = e.active_trip_id;
-                    if (
-                        !targetTripId &&
-                        (msg.includes("chưa hoàn thiện chuyến") ||
-                            msg.includes("đang có chuyến hàng") ||
-                            msg.includes("đang chạy chuyến"))
-                    ) {
-                        try {
-                            const activeRes = await api.trips.active(token!);
-                            const data: any = activeRes?.data;
-                            targetTripId = Array.isArray(data) ? data[0]?.id : data?.id;
-                        } catch {}
-                    }
-                    if (!targetTripId) {
-                        const match = msg.match(/#(\d+)/);
-                        if (match) targetTripId = match[1];
-                    }
-                    afterModalDismiss(() =>
-                        showAlert("Không thể bắt đầu", msg, () => {
-                            if (targetTripId) {
-                                router.push({
-                                    pathname: "/trip-detail",
-                                    params: { id: String(targetTripId) },
-                                });
-                            }
-                        }),
-                    );
-                } finally {
-                    setStarting(false);
-                    hideLoading();
-                }
-            },
+            () => doStart(false),
         );
     };
 
@@ -621,12 +632,14 @@ export default function TripDetailScreen() {
         });
     };
 
-    const doCompleteReturn = async (eKm: number) => {
+    const doCompleteReturn = async (eKm: number, forceFreshGps = false) => {
         if (!tripId || !token) return;
         setCompleting(true);
         showLoading();
         try {
-            const gpsRes = await getRequiredGpsCoordinates();
+            const gpsRes = await getRequiredGpsCoordinates({
+                forceFresh: forceFreshGps,
+            });
             if (!gpsRes.ok) {
                 promptEnableGps(gpsRes.reason);
                 return;
@@ -669,7 +682,17 @@ export default function TripDetailScreen() {
                     .catch(() => null),
             ]);
         } catch (e: any) {
-            afterModalDismiss(() => showAlert("Lỗi", e.message));
+            afterModalDismiss(() => {
+                if (e.geofence) {
+                    setGeofenceBlock({
+                        kind: "complete_return",
+                        error: e.geofence,
+                        km: eKm,
+                    });
+                } else {
+                    showAlert("Lỗi", e.message);
+                }
+            });
         } finally {
             setCompleting(false);
             hideLoading();
@@ -709,14 +732,25 @@ export default function TripDetailScreen() {
         });
     };
 
-    const [geofenceBlock, setGeofenceBlock] = useState<{ error: GeofenceError; km: number; handover?: boolean } | null>(null);
+    const [geofenceBlock, setGeofenceBlock] = useState<
+        | { kind: "start"; error: GeofenceError }
+        | { kind: "complete"; error: GeofenceError; km: number; handover?: boolean }
+        | { kind: "complete_return"; error: GeofenceError; km: number }
+        | null
+    >(null);
 
-    const doComplete = async (km: number, handover = false) => {
+    const doComplete = async (
+        km: number,
+        handover = false,
+        forceFreshGps = false,
+    ) => {
         if (!tripId || !token) return;
         setCompleting(true);
         showLoading();
         try {
-            const gpsRes = await getRequiredGpsCoordinates();
+            const gpsRes = await getRequiredGpsCoordinates({
+                forceFresh: forceFreshGps,
+            });
             if (!gpsRes.ok) {
                 promptEnableGps(gpsRes.reason);
                 return;
@@ -755,7 +789,12 @@ export default function TripDetailScreen() {
             // Chờ LoadingOverlay tắt hẳn (finally bên dưới) rồi mới mở popup, không thì iOS bỏ qua.
             afterModalDismiss(() => {
                 if (e.geofence) {
-                    setGeofenceBlock({ error: e.geofence, km, handover });
+                    setGeofenceBlock({
+                        kind: "complete",
+                        error: e.geofence,
+                        km,
+                        handover,
+                    });
                 } else {
                     showAlert("Lỗi", e.message);
                 }
@@ -2422,10 +2461,16 @@ export default function TripDetailScreen() {
                 error={geofenceBlock?.error ?? null}
                 onClose={() => setGeofenceBlock(null)}
                 onRetry={() => {
-                    const km = geofenceBlock?.km;
-                    const handover = Boolean(geofenceBlock?.handover);
+                    const current = geofenceBlock;
                     setGeofenceBlock(null);
-                    if (km != null) doComplete(km, handover);
+                    if (!current) return;
+                    if (current.kind === "start") {
+                        doStart(true);
+                    } else if (current.kind === "complete_return") {
+                        doCompleteReturn(current.km, true);
+                    } else {
+                        doComplete(current.km, Boolean(current.handover), true);
+                    }
                 }}
             />
         </KeyboardAvoidingView>

@@ -651,7 +651,7 @@ export default function OrderPanel({
         });
     }
 
-    async function submitCheckpoint(type: string) {
+    async function submitCheckpoint(type: string, forceFreshGps = false) {
         suppressRefocus.current = true;
         if (!tripId || !token || !d.id) return;
         if (
@@ -670,7 +670,9 @@ export default function OrderPanel({
 
         try {
             // Bắt buộc bật GPS trên điện thoại mới cho gửi checkpoint
-            const gpsRes = await getRequiredGpsCoordinates();
+            const gpsRes = await getRequiredGpsCoordinates({
+                forceFresh: forceFreshGps,
+            });
             if (!gpsRes.ok) {
                 promptEnableGps(gpsRes.reason);
                 return;
@@ -1696,7 +1698,7 @@ export default function OrderPanel({
                 onRetry={() => {
                     const type = geofenceBlock?.type;
                     setGeofenceBlock(null);
-                    if (type) submitCheckpoint(type);
+                    if (type) submitCheckpoint(type, true);
                 }}
             />
         </Outer>
