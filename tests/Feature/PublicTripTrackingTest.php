@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\CheckpointType;
 use App\Enums\OrderStatus;
 use App\Enums\TripStatus;
 use App\Filament\Resources\Trips\Actions\CopyTrackingLinkAction;
@@ -408,4 +409,248 @@ test('lộ trình EUP dài được rút gọn nhưng giữ điểm đầu và c
     expect(count($track))->toBeLessThanOrEqual(500)
         ->and($track[0])->toBe([21.0001, 105.85])
         ->and(end($track))->toBe([21.12, 105.85]);
+});
+
+test('timeline hiển thị đúng 4 mốc hành trình, ưu tiên giờ điều chỉnh và ẩn mốc nội bộ', function () {
+    fakeOsrmRoute();
+
+    ['trip' => $trip, 'pickup' => $pickup, 'delivery' => $delivery] = publicTrackingFixtures([
+        'status' => TripStatus::Completed,
+        'completed_at' => now(),
+    ]);
+    $order = publicTrackingOrder($trip, $pickup, $delivery, ['status' => OrderStatus::Completed]);
+    $dp = $order->deliveryPoints()->firstOrFail();
+
+    $t1 = now()->setTime(9, 0)->startOfMinute();
+    $t2 = $t1->copy()->addMinutes(35);
+    $t3Raw = $t2->copy()->addMinutes(40);
+    $t3Adjusted = $t2->copy()->addMinutes(45);
+    $t4 = $t3Adjusted->copy()->addMinutes(95);
+
+    TripCheckpoint::create([
+        'trip_id' => $trip->id,
+        'order_id' => $order->id,
+        'checkpoint_type' => CheckpointType::ArrivedPickup,
+        'occurred_at' => $t1,
+        'km_reading' => 512100,
+    ]);
+    TripCheckpoint::create([
+        'trip_id' => $trip->id,
+        'order_id' => $order->id,
+        'checkpoint_type' => CheckpointType::LeftPickup,
+        'occurred_at' => $t2,
+        'km_reading' => 512105,
+    ]);
+    TripCheckpoint::create([
+        'trip_id' => $trip->id,
+        'order_id' => $order->id,
+        'checkpoint_type' => CheckpointType::DriverSwap,
+        'occurred_at' => $t2->copy()->addMinutes(15),
+        'km_reading' => 512345,
+    ]);
+    TripCheckpoint::create([
+        'trip_id' => $trip->id,
+        'order_id' => $order->id,
+        'delivery_point_id' => $dp->id,
+        'checkpoint_type' => CheckpointType::ArrivedDelivery,
+        'occurred_at' => $t3Raw,
+        'adjusted_at' => $t3Adjusted,
+        'km_reading' => 512380,
+    ]);
+    TripCheckpoint::create([
+        'trip_id' => $trip->id,
+        'order_id' => $order->id,
+        'delivery_point_id' => $dp->id,
+        'checkpoint_type' => CheckpointType::Completed,
+        'occurred_at' => $t4,
+        'km_reading' => 512381,
+    ]);
+    TripCheckpoint::create([
+        'trip_id' => $trip->id,
+        'order_id' => $order->id,
+        'checkpoint_type' => CheckpointType::End,
+        'occurred_at' => $t4->copy()->addMinutes(10),
+        'km_reading' => 512400,
+    ]);
+
+    $this->get(CopyTrackingLinkAction::makeUrl($trip))
+        ->assertOk()
+        ->assertSee('Hành trình đơn hàng')
+        ->assertSee('Đến điểm lấy hàng')
+        ->assertSee('Đi giao hàng')
+        ->assertSee('Đến điểm giao hàng')
+        ->assertSee('Giao hàng xong')
+        ->assertSee('Đã giao hàng xong')
+        ->assertSee($t3Adjusted->format('H:i d/m/Y'))
+        ->assertSee('Thời gian tại điểm giao: 1 giờ 35 phút')
+        ->assertDontSee('Đảo lái')
+        ->assertDontSee('Kết thúc xe')
+        ->assertDontSee('512345')
+        ->assertDontSee('512400');
+
+    $positionUrl = URL::temporarySignedRoute('trips.public-tracking.position', now()->addHour(), ['trip' => $trip]);
+
+    $this->getJson($positionUrl)
+        ->assertOk()
+        ->assertJsonCount(1, 'timeline')
+        ->assertJsonCount(4, 'timeline.0.steps')
+        ->assertJsonPath('timeline.0.stage_label', 'Đã giao hàng xong')
+        ->assertJsonPath('timeline.0.stage_tone', 'success')
+        ->assertJsonPath('timeline.0.active_wait', null)
+        ->assertJsonPath('timeline.0.steps.2.occurred_at_display', $t3Adjusted->format('H:i d/m/Y'))
+        ->assertJsonPath('timeline.0.steps.2.duration_minutes', 95)
+        ->assertJsonPath('timeline.0.steps.3.state', 'done');
+});
+
+test('xe đến điểm giao chưa hạ hàng hiển thị cảnh báo và thời gian đang chờ hạ hàng', function () {
+    fakeOsrmRoute();
+
+    $this->travelTo(now()->setTime(14, 0)->startOfMinute());
+
+    ['trip' => $trip, 'pickup' => $pickup, 'delivery' => $delivery] = publicTrackingFixtures([
+        'status' => TripStatus::ArrivedDelivery,
+    ]);
+    $order = publicTrackingOrder($trip, $pickup, $delivery);
+    $dp = $order->deliveryPoints()->firstOrFail();
+
+    TripCheckpoint::create([
+        'trip_id' => $trip->id,
+        'order_id' => $order->id,
+        'checkpoint_type' => CheckpointType::ArrivedPickup,
+        'occurred_at' => now()->subMinutes(150),
+    ]);
+    TripCheckpoint::create([
+        'trip_id' => $trip->id,
+        'order_id' => $order->id,
+        'checkpoint_type' => CheckpointType::LeftPickup,
+        'occurred_at' => now()->subMinutes(120),
+    ]);
+    TripCheckpoint::create([
+        'trip_id' => $trip->id,
+        'order_id' => $order->id,
+        'delivery_point_id' => $dp->id,
+        'checkpoint_type' => CheckpointType::ArrivedDelivery,
+        'occurred_at' => now()->subMinutes(85),
+    ]);
+
+    $this->get(CopyTrackingLinkAction::makeUrl($trip))
+        ->assertOk()
+        ->assertSee('Đang chờ hạ hàng tại Kho Giao Hàng')
+        ->assertSee('Đã chờ 1 giờ 25 phút')
+        ->assertSee('Xe đã đến điểm giao — Đang chờ hạ hàng');
+
+    $positionUrl = URL::temporarySignedRoute('trips.public-tracking.position', now()->addHour(), ['trip' => $trip]);
+
+    $this->getJson($positionUrl)
+        ->assertOk()
+        ->assertJsonPath('timeline.0.stage_tone', 'warning')
+        ->assertJsonPath('timeline.0.active_wait.label', 'Đang chờ hạ hàng')
+        ->assertJsonPath('timeline.0.active_wait.location', 'Kho Giao Hàng')
+        ->assertJsonPath('timeline.0.active_wait.minutes', 85)
+        ->assertJsonPath('timeline.0.active_wait.duration_text', '1 giờ 25 phút')
+        ->assertJsonPath('timeline.0.steps.2.state', 'current')
+        ->assertJsonPath('timeline.0.steps.3.state', 'pending');
+});
+
+test('đơn nhiều điểm giao hiển thị tách từng chặng và bám sát chặng đang chờ', function () {
+    fakeOsrmRoute();
+
+    $this->travelTo(now()->setTime(16, 0)->startOfMinute());
+
+    ['trip' => $trip, 'pickup' => $pickup, 'delivery' => $delivery1] = publicTrackingFixtures([
+        'status' => TripStatus::ArrivedDelivery,
+    ]);
+    $delivery2 = Location::create([
+        'code' => 'DEL2-'.Str::upper(Str::random(4)),
+        'name' => 'Kho Bắc Ninh Chặng 2',
+        'address' => 'KCN Yên Phong',
+        'lat' => 21.1800,
+        'lng' => 106.0000,
+        'is_active' => true,
+        'area_id' => $pickup->area_id,
+    ]);
+
+    $order = publicTrackingOrder($trip, $pickup, $delivery1);
+    $dp1 = $order->deliveryPoints()->firstOrFail();
+    $dp2 = OrderDeliveryPoint::create([
+        'order_id' => $order->id,
+        'location_id' => $delivery2->id,
+        'sequence' => 2,
+        'address' => 'KCN Yên Phong',
+    ]);
+
+    TripCheckpoint::create([
+        'trip_id' => $trip->id,
+        'order_id' => $order->id,
+        'checkpoint_type' => CheckpointType::ArrivedPickup,
+        'occurred_at' => now()->subMinutes(200),
+    ]);
+    TripCheckpoint::create([
+        'trip_id' => $trip->id,
+        'order_id' => $order->id,
+        'checkpoint_type' => CheckpointType::LeftPickup,
+        'occurred_at' => now()->subMinutes(170),
+    ]);
+    TripCheckpoint::create([
+        'trip_id' => $trip->id,
+        'order_id' => $order->id,
+        'delivery_point_id' => $dp1->id,
+        'checkpoint_type' => CheckpointType::ArrivedDelivery,
+        'occurred_at' => now()->subMinutes(120),
+    ]);
+    TripCheckpoint::create([
+        'trip_id' => $trip->id,
+        'order_id' => $order->id,
+        'delivery_point_id' => $dp1->id,
+        'checkpoint_type' => CheckpointType::Completed,
+        'occurred_at' => now()->subMinutes(90),
+    ]);
+    TripCheckpoint::create([
+        'trip_id' => $trip->id,
+        'order_id' => $order->id,
+        'delivery_point_id' => $dp2->id,
+        'checkpoint_type' => CheckpointType::ArrivedDelivery,
+        'occurred_at' => now()->subMinutes(45),
+    ]);
+
+    $positionUrl = URL::temporarySignedRoute('trips.public-tracking.position', now()->addHour(), ['trip' => $trip]);
+
+    $this->getJson($positionUrl)
+        ->assertOk()
+        ->assertJsonCount(6, 'timeline.0.steps')
+        ->assertJsonPath('timeline.0.steps.2.label', 'Đến điểm giao hàng (Chặng 1)')
+        ->assertJsonPath('timeline.0.steps.2.state', 'done')
+        ->assertJsonPath('timeline.0.steps.3.state', 'done')
+        ->assertJsonPath('timeline.0.steps.4.label', 'Đến điểm giao hàng (Chặng 2)')
+        ->assertJsonPath('timeline.0.steps.4.state', 'current')
+        ->assertJsonPath('timeline.0.steps.5.state', 'pending')
+        ->assertJsonPath('timeline.0.active_wait.location', 'Kho Bắc Ninh Chặng 2')
+        ->assertJsonPath('timeline.0.active_wait.minutes', 45);
+});
+
+test('chuyến bị huỷ dừng đếm thời gian chờ và hiển thị mốc đã huỷ', function () {
+    ['trip' => $trip, 'pickup' => $pickup, 'delivery' => $delivery] = publicTrackingFixtures([
+        'status' => TripStatus::Cancelled,
+        'cancelled_at' => now(),
+    ]);
+    $order = publicTrackingOrder($trip, $pickup, $delivery, ['status' => OrderStatus::Cancelled]);
+    $dp = $order->deliveryPoints()->firstOrFail();
+
+    TripCheckpoint::create([
+        'trip_id' => $trip->id,
+        'order_id' => $order->id,
+        'delivery_point_id' => $dp->id,
+        'checkpoint_type' => CheckpointType::ArrivedDelivery,
+        'occurred_at' => now()->subMinutes(30),
+    ]);
+
+    $positionUrl = URL::temporarySignedRoute('trips.public-tracking.position', now()->addHour(), ['trip' => $trip]);
+
+    $this->getJson($positionUrl)
+        ->assertOk()
+        ->assertJsonPath('is_finished', true)
+        ->assertJsonPath('timeline.0.stage_label', 'Đơn hàng đã huỷ')
+        ->assertJsonPath('timeline.0.stage_tone', 'danger')
+        ->assertJsonPath('timeline.0.active_wait', null)
+        ->assertJsonPath('timeline.0.steps.4.state', 'cancelled');
 });

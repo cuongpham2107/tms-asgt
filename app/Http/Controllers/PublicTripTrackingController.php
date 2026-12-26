@@ -31,6 +31,7 @@ class PublicTripTrackingController extends Controller
             'endLocation',
             'orders.pickupLocation',
             'orders.deliveryPoints.location',
+            'checkpoints',
         ]);
 
         $expiresAt = $request->has('expires')
