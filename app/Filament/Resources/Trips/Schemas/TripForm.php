@@ -371,39 +371,42 @@ class TripForm
                                                     TableColumn::make('Điểm')->width('110px'),
                                                 ])
                                             ->compact()
-                                            ->schema(fn (?Model $record): array => array_values(array_filter([
-                                                Select::make('checkpoint_type')
-                                                    ->label('Loại')
-                                                    ->options(CheckpointType::class)
-                                                    ->required()
-                                                    ->native(false)
-                                                    ->live()
-                                                    ->afterStateUpdated(function ($state, $set, $get) {
-                                                        $type = $state instanceof CheckpointType ? $state : (is_string($state) ? CheckpointType::tryFrom($state) : null);
-                                                        if ($type === CheckpointType::End) {
-                                                            $set('../../status', TripStatus::Completed);
+                                            ->schema(function (?Model $record): array {
+                                                $isEmptyRun = self::isEmptyRunRecord($record);
 
-                                                            $occurredAt = $get('occurred_at');
-                                                            if (filled($occurredAt)) {
-                                                                $set('../../completed_at', $occurredAt);
-                                                            }
-                                                        } elseif ($type === CheckpointType::Started) {
-                                                            $set('../../status', TripStatus::Started);
+                                                return array_values(array_filter([
+                                                    Select::make('checkpoint_type')
+                                                        ->label('Loại')
+                                                        ->options(fn ($get): array => self::checkpointTypeOptions($record, $get('checkpoint_type')))
+                                                        ->required()
+                                                        ->native(false)
+                                                        ->live()
+                                                        ->afterStateUpdated(function ($state, $set, $get) {
+                                                            $type = $state instanceof CheckpointType ? $state : (is_string($state) ? CheckpointType::tryFrom($state) : null);
+                                                            if ($type === CheckpointType::End) {
+                                                                $set('../../status', TripStatus::Completed);
 
-                                                            $occurredAt = $get('occurred_at');
-                                                            if (filled($occurredAt)) {
-                                                                $set('../../started_at', $occurredAt);
+                                                                $occurredAt = $get('occurred_at');
+                                                                if (filled($occurredAt)) {
+                                                                    $set('../../completed_at', $occurredAt);
+                                                                }
+                                                            } elseif ($type === CheckpointType::Started) {
+                                                                $set('../../status', TripStatus::Started);
+
+                                                                $occurredAt = $get('occurred_at');
+                                                                if (filled($occurredAt)) {
+                                                                    $set('../../started_at', $occurredAt);
+                                                                }
+                                                            } elseif ($type !== null) {
+                                                                $tripStatus = $type->toTripStatus();
+                                                                if ($tripStatus !== null) {
+                                                                    $set('../../status', $tripStatus);
+                                                                }
                                                             }
-                                                        } elseif ($type !== null) {
-                                                            $tripStatus = $type->toTripStatus();
-                                                            if ($tripStatus !== null) {
-                                                                $set('../../status', $tripStatus);
-                                                            }
-                                                        }
-                                                        self::syncDeliveryPointOnTypeChange($type, $set, $get, 'checkpoints_rent');
-                                                    })
-                                                    ->default(fn ($get) => self::getNextCheckpointType($get, 'checkpoints_rent')),
-                                                self::isEmptyRunRecord($record) ? null : Select::make('order_id')
+                                                            self::syncDeliveryPointOnTypeChange($type, $set, $get, 'checkpoints_rent');
+                                                        })
+                                                        ->default(fn ($get): ?string => self::getNextCheckpointType($get, 'checkpoints_rent', $isEmptyRun)?->value),
+                                                    $isEmptyRun ? null : Select::make('order_id')
                                                     ->label('Đơn hàng')
                                                     ->options(function ($get, ?Model $record): array {
                                                         $tripId = $get('../../id')
@@ -444,16 +447,17 @@ class TripForm
                                                     })
                                                     ->native(true)
                                                     ->default(fn ($get, ?Model $record): string => self::defaultCheckpointOccurredAt($get, 'checkpoints_rent', $record)),
-                                                self::isEmptyRunRecord($record) ? null : Select::make('delivery_point_id')
-                                                    ->label('Điểm giao')
-                                                    ->options(fn ($get): array => self::deliveryPointOptionsForCheckpoint($get))
-                                                    ->placeholder(fn ($get): string => self::pickupPointLabel($get) ?? 'Chọn điểm')
-                                                    ->disabled(fn ($get): bool => self::isPickupCheckpoint($get))
-                                                    ->searchable()
-                                                    ->native(false)
-                                                    ->nullable()
-                                                    ->default(fn ($get, ?Model $record): ?int => self::defaultDeliveryPointId($get, 'checkpoints_rent', null, $record)),
-                                            ])))
+                                                    $isEmptyRun ? null : Select::make('delivery_point_id')
+                                                        ->label('Điểm giao')
+                                                        ->options(fn ($get): array => self::deliveryPointOptionsForCheckpoint($get))
+                                                        ->placeholder(fn ($get): string => self::pickupPointLabel($get) ?? 'Chọn điểm')
+                                                        ->disabled(fn ($get): bool => self::isPickupCheckpoint($get))
+                                                        ->searchable()
+                                                        ->native(false)
+                                                        ->nullable()
+                                                        ->default(fn ($get, ?Model $record): ?int => self::defaultDeliveryPointId($get, 'checkpoints_rent', null, $record)),
+                                                ]));
+                                            })
                                             ->addable()
                                             ->deletable()
                                             ->addActionLabel('Thêm mốc hành trình')
@@ -486,49 +490,52 @@ class TripForm
                                                     TableColumn::make('Điểm')->width('110px'),
                                                 ])
                                             ->compact()
-                                            ->schema(fn (?Model $record): array => array_values(array_filter([
-                                                Select::make('checkpoint_type')
-                                                    ->label('Loại')
-                                                    ->options(CheckpointType::class)
-                                                    ->required()
-                                                    ->native(false)
-                                                    ->live()
-                                                    ->afterStateUpdated(function ($state, $set, $get) {
-                                                        $type = $state instanceof CheckpointType ? $state : (is_string($state) ? CheckpointType::tryFrom($state) : null);
-                                                        if ($type === CheckpointType::End) {
-                                                            $set('../../status', TripStatus::Completed);
+                                            ->schema(function (?Model $record): array {
+                                                $isEmptyRun = self::isEmptyRunRecord($record);
 
-                                                            $km = $get('km_reading');
-                                                            if (filled($km)) {
-                                                                $set('../../end_km', $km);
-                                                            }
+                                                return array_values(array_filter([
+                                                    Select::make('checkpoint_type')
+                                                        ->label('Loại')
+                                                        ->options(fn ($get): array => self::checkpointTypeOptions($record, $get('checkpoint_type')))
+                                                        ->required()
+                                                        ->native(false)
+                                                        ->live()
+                                                        ->afterStateUpdated(function ($state, $set, $get) {
+                                                            $type = $state instanceof CheckpointType ? $state : (is_string($state) ? CheckpointType::tryFrom($state) : null);
+                                                            if ($type === CheckpointType::End) {
+                                                                $set('../../status', TripStatus::Completed);
 
-                                                            $occurredAt = $get('occurred_at');
-                                                            if (filled($occurredAt)) {
-                                                                $set('../../completed_at', $occurredAt);
-                                                            }
-                                                        } elseif ($type === CheckpointType::Started) {
-                                                            $set('../../status', TripStatus::Started);
+                                                                $km = $get('km_reading');
+                                                                if (filled($km)) {
+                                                                    $set('../../end_km', $km);
+                                                                }
 
-                                                            $km = $get('km_reading');
-                                                            if (filled($km)) {
-                                                                $set('../../start_km', $km);
-                                                            }
+                                                                $occurredAt = $get('occurred_at');
+                                                                if (filled($occurredAt)) {
+                                                                    $set('../../completed_at', $occurredAt);
+                                                                }
+                                                            } elseif ($type === CheckpointType::Started) {
+                                                                $set('../../status', TripStatus::Started);
 
-                                                            $occurredAt = $get('occurred_at');
-                                                            if (filled($occurredAt)) {
-                                                                $set('../../started_at', $occurredAt);
+                                                                $km = $get('km_reading');
+                                                                if (filled($km)) {
+                                                                    $set('../../start_km', $km);
+                                                                }
+
+                                                                $occurredAt = $get('occurred_at');
+                                                                if (filled($occurredAt)) {
+                                                                    $set('../../started_at', $occurredAt);
+                                                                }
+                                                            } elseif ($type !== null) {
+                                                                $tripStatus = $type->toTripStatus();
+                                                                if ($tripStatus !== null) {
+                                                                    $set('../../status', $tripStatus);
+                                                                }
                                                             }
-                                                        } elseif ($type !== null) {
-                                                            $tripStatus = $type->toTripStatus();
-                                                            if ($tripStatus !== null) {
-                                                                $set('../../status', $tripStatus);
-                                                            }
-                                                        }
-                                                        self::syncDeliveryPointOnTypeChange($type, $set, $get, 'checkpoints');
-                                                    })
-                                                    ->default(fn ($get) => self::getNextCheckpointType($get, 'checkpoints')),
-                                                self::isEmptyRunRecord($record) ? null : Select::make('order_id')
+                                                            self::syncDeliveryPointOnTypeChange($type, $set, $get, 'checkpoints');
+                                                        })
+                                                        ->default(fn ($get): ?string => self::getNextCheckpointType($get, 'checkpoints', $isEmptyRun)?->value),
+                                                    $isEmptyRun ? null : Select::make('order_id')
                                                     ->label('Đơn hàng')
                                                     ->options(function ($get, ?Model $record): array {
                                                         $tripId = $get('../../id')
@@ -611,16 +618,17 @@ class TripForm
                                                     })
                                                     ->native(true)
                                                     ->default(fn ($get, ?Model $record): string => self::defaultCheckpointOccurredAt($get, 'checkpoints', $record)),
-                                                self::isEmptyRunRecord($record) ? null : Select::make('delivery_point_id')
-                                                    ->label('Điểm giao')
-                                                    ->options(fn ($get): array => self::deliveryPointOptionsForCheckpoint($get))
-                                                    ->placeholder(fn ($get): string => self::pickupPointLabel($get) ?? 'Chọn điểm')
-                                                    ->disabled(fn ($get): bool => self::isPickupCheckpoint($get))
-                                                    ->searchable()
-                                                    ->native(false)
-                                                    ->nullable()
-                                                    ->default(fn ($get, ?Model $record): ?int => self::defaultDeliveryPointId($get, 'checkpoints', null, $record)),
-                                            ])))
+                                                    $isEmptyRun ? null : Select::make('delivery_point_id')
+                                                        ->label('Điểm giao')
+                                                        ->options(fn ($get): array => self::deliveryPointOptionsForCheckpoint($get))
+                                                        ->placeholder(fn ($get): string => self::pickupPointLabel($get) ?? 'Chọn điểm')
+                                                        ->disabled(fn ($get): bool => self::isPickupCheckpoint($get))
+                                                        ->searchable()
+                                                        ->native(false)
+                                                        ->nullable()
+                                                        ->default(fn ($get, ?Model $record): ?int => self::defaultDeliveryPointId($get, 'checkpoints', null, $record)),
+                                                ]));
+                                            })
                                             ->addable()
                                             ->deletable()
                                             ->addActionLabel('Thêm mốc hành trình')
@@ -649,14 +657,48 @@ class TripForm
             ]);
     }
 
+    /**
+     * Danh sách loại mốc hợp lệ trên form Sửa chuyến.
+     * Chuyến không hàng / BDSC chỉ dùng Bắt đầu, Kết thúc xe, Đảo lái, Huỷ chuyến;
+     * vẫn giữ lại loại đang có trên dòng cũ nếu dữ liệu lịch sử từng lưu nhầm mốc lấy/giao hàng.
+     *
+     * @return array<string, string>
+     */
+    public static function checkpointTypeOptions(?Model $record, mixed $currentState = null): array
+    {
+        $types = self::isEmptyRunRecord($record)
+            ? [
+                CheckpointType::Started,
+                CheckpointType::End,
+                CheckpointType::DriverSwap,
+                CheckpointType::Cancelled,
+            ]
+            : CheckpointType::cases();
+
+        $options = [];
+        foreach ($types as $type) {
+            $options[$type->value] = $type->getLabel();
+        }
+
+        $current = $currentState instanceof CheckpointType
+            ? $currentState
+            : (is_string($currentState) ? CheckpointType::tryFrom($currentState) : null);
+
+        if ($current !== null && ! isset($options[$current->value])) {
+            $options[$current->value] = $current->getLabel();
+        }
+
+        return $options;
+    }
+
     private static function isEmptyRunRecord(?Model $record): bool
     {
         if ($record instanceof Trip) {
-            return (bool) $record->is_empty_run;
+            return (bool) ($record->is_empty_run || $record->is_bdsc);
         }
 
         if ($record instanceof TripCheckpoint) {
-            return (bool) $record->trip?->is_empty_run;
+            return (bool) ($record->trip?->is_empty_run || $record->trip?->is_bdsc);
         }
 
         return false;
@@ -932,10 +974,11 @@ class TripForm
 
     /**
      * Xác định loại mốc hành trình tiếp theo dựa trên lịch sử các mốc trước đó.
+     * Chuyến không hàng / BDSC chỉ đi từ Bắt đầu chuyến → Kết thúc xe.
      * Nếu mốc gần nhất là đảo lái (driver_swap) hoặc huỷ chuyến (cancelled),
      * bỏ qua và lấy trạng thái tiếp theo của mốc hợp lệ trước đó.
      */
-    private static function getNextCheckpointType(callable $get, string $repeaterName): ?CheckpointType
+    public static function getNextCheckpointType(callable $get, string $repeaterName, bool $isEmptyRun = false): ?CheckpointType
     {
         $checkpoints = $get("../../{$repeaterName}");
         if (! is_array($checkpoints) || empty($checkpoints)) {
@@ -965,6 +1008,10 @@ class TripForm
         $type = $raw instanceof CheckpointType
             ? $raw
             : (is_string($raw) ? CheckpointType::tryFrom($raw) : null);
+
+        if ($isEmptyRun) {
+            return $type === CheckpointType::End ? null : CheckpointType::End;
+        }
 
         if ($type === CheckpointType::Completed && filled($lastCheckpoint['order_id'] ?? null)) {
             $orderId = (int) $lastCheckpoint['order_id'];

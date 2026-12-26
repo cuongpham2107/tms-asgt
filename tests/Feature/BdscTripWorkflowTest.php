@@ -12,6 +12,7 @@ use App\Filament\Pages\VehicleDispatchBoard;
 use App\Filament\Resources\Orders\Actions\Concerns\CreatesOrderTransportCards;
 use App\Filament\Resources\Trips\Actions\CreateBdscTripAction;
 use App\Filament\Resources\Trips\Actions\ReassignDriverAction;
+use App\Filament\Resources\Trips\Schemas\TripForm;
 use App\Models\DriverShift;
 use App\Models\DriverSwap;
 use App\Models\Location;
@@ -313,4 +314,61 @@ test('re-syncing a started bdsc trip keeps it started so the driver app still of
     app(DeliveryProgressSyncService::class)->syncTripCheckpointsState($trip->fresh());
 
     expect($trip->fresh()->status)->toBe(TripStatus::Started);
+});
+
+test('bdsc and empty-run trip edit form only offers non-cargo checkpoints and defaults next checkpoint to end', function () {
+    $bdscTrip = CreateBdscTripAction::createBdscTrip([
+        'maintenance_types' => [MaintenanceType::Repair->value],
+        'start_location_id' => $this->startLoc->id,
+        'end_location_id' => $this->workshop->id,
+        'planned_at' => now(),
+        'vehicle_id' => $this->vehicle->id,
+        'driver_id' => $this->driverA->id,
+    ], $this->admin->id);
+
+    $cargoTrip = Trip::create([
+        'trip_code' => Trip::generateTripCode(),
+        'vehicle_id' => $this->vehicle->id,
+        'driver_id' => $this->driverA->id,
+        'status' => TripStatus::Started,
+        'is_empty_run' => false,
+    ]);
+
+    expect(array_keys(TripForm::checkpointTypeOptions($bdscTrip)))->toBe([
+        CheckpointType::Started->value,
+        CheckpointType::End->value,
+        CheckpointType::DriverSwap->value,
+        CheckpointType::Cancelled->value,
+    ]);
+
+    // Legacy row with an accidentally saved cargo checkpoint remains selectable so it can be edited/deleted.
+    expect(TripForm::checkpointTypeOptions($bdscTrip, CheckpointType::ArrivedPickup))
+        ->toHaveKey(CheckpointType::ArrivedPickup->value);
+
+    // Cargo trips keep all checkpoint types.
+    expect(array_keys(TripForm::checkpointTypeOptions($cargoTrip)))
+        ->toContain(CheckpointType::ArrivedPickup->value, CheckpointType::LeftPickup->value, CheckpointType::ArrivedDelivery->value, CheckpointType::Completed->value);
+
+    $makeGetter = static fn (array $rows): callable => static fn (string $path) => $path === '../../checkpoints' ? $rows : null;
+
+    expect(TripForm::getNextCheckpointType($makeGetter([]), 'checkpoints', isEmptyRun: true))
+        ->toBe(CheckpointType::Started)
+        ->and(TripForm::getNextCheckpointType($makeGetter([
+            ['checkpoint_type' => CheckpointType::Started->value],
+        ]), 'checkpoints', isEmptyRun: true))
+        ->toBe(CheckpointType::End)
+        ->and(TripForm::getNextCheckpointType($makeGetter([
+            ['checkpoint_type' => CheckpointType::Started->value],
+            ['checkpoint_type' => CheckpointType::DriverSwap->value],
+        ]), 'checkpoints', isEmptyRun: true))
+        ->toBe(CheckpointType::End)
+        ->and(TripForm::getNextCheckpointType($makeGetter([
+            ['checkpoint_type' => CheckpointType::Started->value],
+            ['checkpoint_type' => CheckpointType::End->value],
+        ]), 'checkpoints', isEmptyRun: true))
+        ->toBeNull()
+        ->and(TripForm::getNextCheckpointType($makeGetter([
+            ['checkpoint_type' => CheckpointType::Started->value],
+        ]), 'checkpoints', isEmptyRun: false))
+        ->toBe(CheckpointType::ArrivedPickup);
 });
